@@ -22,6 +22,10 @@ const sc$ = id => document.getElementById(id);
 const scEl = {
   storyName: sc$("storyName"),
   storyDesc: sc$("storyDesc"),
+  llmServer: sc$("scLlmServer"),
+  llmModel: sc$("scLlmModel"),
+  llmFilter: sc$("scLlmModelFilter"),
+  llmFilterCount: sc$("scLlmFilterCount"),
   storyImgPreview: sc$("storyImgPreview"),
   storyImgMeta: sc$("storyImgMeta"),
   gistBadge: sc$("gistBadge"),
@@ -83,6 +87,15 @@ let scAssign = { url: "", meta: "" };
 let scUndoSnapshot = null;
 let scBusy = false;
 
+/* LLM configuration (server/model picker), mirroring role_maker.html. */
+const SC_LLM_STORE = "storyCreatorLlm";
+const SC_LLM_FALLBACK = [{ name: "main-162", url: "http://192.168.1.162:8080",
+                           model: "supergemma4-26b-uncensored-fast-v2-Q4_K_M" }];
+let scLlmServers = [];
+let scLlmModels = [];
+let scLlmAllModels = [];
+let scLlmLive = false;
+
 /* ================= messaging / previews ================= */
 function scMessage(text, cls) {
   if (!scEl.makerMsg) return;
@@ -117,7 +130,8 @@ function scSetBusy(busy) {
   [scEl.saveStoryBtn, scEl.loadGistBtn, scEl.enhanceStoryBtn,
    scEl.addCharBtn, scEl.removeCharBtn, scEl.enhanceCharBtn,
    scEl.addElemBtn, scEl.removeElemBtn, scEl.enhanceElemBtn,
-   scEl.applyImageBtn, scEl.uploadAssignImageBtn, scEl.clearBtn].forEach(btn => {
+   scEl.applyImageBtn, scEl.uploadAssignImageBtn, scEl.clearBtn,
+   scEl.llmServer, scEl.llmModel, scEl.llmFilter].forEach(btn => {
     if (btn) btn.disabled = scBusy;
   });
   if (scEl.installStoryBtn) scEl.installStoryBtn.disabled = scBusy || !scStory.gistId;
@@ -555,12 +569,153 @@ async function scApplyImageBlob(blob, sourceLabel) {
   }
 }
 
+/* ================= LLM configuration (mirrors role_maker.html) ================= */
+function scLlmChoice() {
+  return {
+    server: (scEl.llmServer && scEl.llmServer.value) || "",
+    model: (scEl.llmModel && scEl.llmModel.value) || ""
+  };
+}
+
+function scLlmLabel() {
+  const choice = scLlmChoice();
+  const srv = scLlmServers.find(s => s.url === choice.server) || {};
+  return (srv.name || choice.server || "?") + " / " + (choice.model || "?");
+}
+
+function scSavedLlm() {
+  try { return JSON.parse(localStorage.getItem(SC_LLM_STORE) || "{}"); } catch (e) { return {}; }
+}
+
+function scSaveLlm() {
+  try { localStorage.setItem(SC_LLM_STORE, JSON.stringify(scLlmChoice())); } catch (e) {}
+}
+
+async function scFetchJson(url, ms) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms || 6000);
+  try {
+    return await fetch(url, { cache: "no-store", signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function scLoadLlmServers() {
+  if (!scEl.llmServer) return;
+  const saved = scSavedLlm();
+  let data = null;
+  try {
+    const res = await scFetchJson("/api/servers", 6000);
+    if (res.ok) data = await res.json();
+  } catch (e) {}
+
+  scLlmServers = (data && Array.isArray(data.servers) ? data.servers : []).filter(s => s && s.url);
+  // Normalize "models" in case the backend sends one fallback string instead of a list.
+  const rawModels = data && data.models;
+  scLlmModels = Array.isArray(rawModels) ? rawModels : (rawModels ? [rawModels] : []);
+  if (!scLlmServers.length) {
+    scLlmServers = SC_LLM_FALLBACK.slice();
+    scLlmModels = [SC_LLM_FALLBACK[0].model];
+  }
+
+  scEl.llmServer.innerHTML = "";
+  scLlmServers.forEach(srv => {
+    const opt = document.createElement("option");
+    opt.value = srv.url;
+    opt.textContent = srv.name + " \u2192 " + srv.url;
+    scEl.llmServer.appendChild(opt);
+  });
+  const prefer = saved.server
+    || (scLlmServers.find(s => /ollama/i.test(s.name)) || {}).url
+    || (data && data.default_server)
+    || scLlmServers[0].url;
+  scEl.llmServer.value = prefer;
+  scEl.llmServer.onchange = () => { scSaveLlm(); scLoadLlmModels(); };
+  await scLoadLlmModels(saved.model);
+}
+
+async function scLoadLlmModels(forceModel) {
+  if (!scEl.llmModel) return;
+  const serverUrl = scEl.llmServer.value;
+  const srv = scLlmServers.find(s => s.url === serverUrl) || {};
+  let names = [];
+  let live = false;
+  scEl.llmModel.innerHTML = "";
+  const loading = document.createElement("option");
+  loading.value = "";
+  loading.textContent = "Loading models...";
+  scEl.llmModel.appendChild(loading);
+  try {
+    const res = await scFetchJson("/api/server_models?server=" + encodeURIComponent(srv.name || serverUrl), 8000);
+    if (res.ok) {
+      const data = await res.json();
+      names = Array.isArray(data.models) ? data.models : [];
+      live = !!data.live;
+    }
+  } catch (e) {}
+  if (!names.length) {
+    if (srv.model) names.push(srv.model);
+    scLlmModels.forEach(m => { if (!names.includes(m)) names.push(m); });
+  }
+  scLlmAllModels = names;
+  scLlmLive = live;
+  scApplyLlmFilter(names, live);
+  const saved = forceModel || scSavedLlm().model || "";
+  scEl.llmModel.value = (saved && names.includes(saved)) ? saved
+    : (srv.model && names.includes(srv.model)) ? srv.model
+    : names[0] || "";
+  scEl.llmModel.onchange = scSaveLlm;
+  scSaveLlm();
+}
+
+function scApplyLlmFilter(names, live) {
+  if (!scEl.llmModel) return;
+  const isLive = (typeof live === "boolean") ? live : scLlmLive;
+  const filter = ((scEl.llmFilter && scEl.llmFilter.value) || "").trim().toLowerCase();
+  scEl.llmModel.innerHTML = "";
+  let shown = 0;
+  names.forEach(m => {
+    if (!filter || m.toLowerCase().includes(filter)) {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m + (isLive ? "" : " (config)");
+      scEl.llmModel.appendChild(opt);
+      shown++;
+    }
+  });
+  if (scEl.llmFilterCount) {
+    scEl.llmFilterCount.textContent = filter ? (shown + " of " + names.length + " models") : "all models";
+  }
+  if (!scEl.llmModel.options.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "No models match filter";
+    scEl.llmModel.appendChild(opt);
+  }
+  if (scEl.llmFilter && !scEl.llmFilter.oninput) {
+    scEl.llmFilter.oninput = () => scApplyLlmFilter(scLlmAllModels.length ? scLlmAllModels : names, scLlmLive);
+  }
+}
+
+/* The enhance API matches the provider by name, so map the chosen server URL to it. */
+function scLlmProviderName() {
+  const choice = scLlmChoice();
+  const srv = scLlmServers.find(s => s.url === choice.server);
+  return (srv && srv.name) || "";
+}
+
 /* ================= AI Enhance (proxied through the backend) ================= */
 async function scCallAi(system, prompt) {
+  const payload = { system: system, prompt: prompt };
+  const provider = scLlmProviderName();
+  const choice = scLlmChoice();
+  if (provider) payload.provider = provider;
+  if (choice.model) payload.model = choice.model;
   const res = await fetch(SC_API.enhance, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ system: system, prompt: prompt })
+    body: JSON.stringify(payload)
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) {
@@ -626,7 +781,7 @@ async function scEnhance(kind) {
 
   scSetBusy(true);
   if (button) button.textContent = "Enhancing...";
-  scMessage("Enhancing " + target.label + "...");
+  scMessage("Enhancing " + target.label + " (" + scLlmLabel() + ")...");
 
   try {
     const enhanced = await scCallAi(
@@ -660,7 +815,7 @@ async function scEnhance(kind) {
     if (target.copyBtn) target.copyBtn.disabled = !imagePrompt;
     target.desc.value = enhanced;
     scSyncForm();
-    scMessage("AI Enhance complete. Review the description, then publish.", "ok");
+    scMessage("AI Enhance complete (" + scLlmLabel() + "). Review the description, then publish.", "ok");
   } catch (e) {
     scMessage("AI Enhance failed: " + e.message, "err");
   } finally {
@@ -908,6 +1063,7 @@ function scInit() {
   scRefreshImageTargetSelect();
   scRenderLists();
   scUpdateGistBadge();
+  scLoadLlmServers();
 
   scEl.storyName.addEventListener("input", scSyncForm);
   scEl.storyDesc.addEventListener("input", scSyncForm);

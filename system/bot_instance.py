@@ -83,6 +83,16 @@ def parse_context_text(text: str) -> List[Dict[str, Any]]:
     return messages
 
 
+def format_log_entry(msg: Dict[str, Any]) -> str:
+    """Format a single message for the append-only log file."""
+    role = msg.get("role")
+    if role in ("user", "assistant") and not msg.get("is_command"):
+        content = msg.get("content", "").strip()
+        if content:
+            return f"{role} -----------\n{content}\n\n"
+    return ""
+
+
 def get_bot_status_dict(bot: 'BotInstance') -> Dict[str, Any]:
     return {
         "model": bot.current_model,
@@ -104,9 +114,10 @@ def get_bot_status_dict(bot: 'BotInstance') -> Dict[str, Any]:
         "verbose_mode": bot.verbose_mode,
         "trace_mode": bot.trace_mode,
         "voice_mode": bot.voice_mode,
-        "voice_name": bot.voice_name,
+                "voice_name": bot.voice_name,
         "voice_speed": bot.voice_speed,
-        "total_messages_sent": bot.total_messages_sent
+        "smut_intensity": bot.smut_intensity,
+        "total_messages_sent": bot.total_messages_sent,
     }
 
 
@@ -192,6 +203,8 @@ class BotInstance:
         self.last_latency = 0.0
         self.last_backup_path: Optional[Path] = None
         self.total_messages_sent = 0
+        # Smut intensity level (1-5), default 1
+        self.smut_intensity = 1
         self.generation_options = {
             "repeat_penalty": 1.2,
             "top_p": 0.9,
@@ -230,6 +243,57 @@ class BotInstance:
             return None
         return STORIES_DIR / s / ".status"
 
+    def get_role_log_path(self, role_name: Optional[str] = None) -> Path:
+        """Returns the path to the append-only log file for a role."""
+        r = role_name or self.current_role
+        return CHAT_CONTEXT_DIR / f"{r}.log"
+
+    def get_story_log_path(self, story_name: Optional[str] = None) -> Optional[Path]:
+        """Returns the path to the append-only log file for a story."""
+        s = story_name or self.active_story
+        if not s:
+            return None
+        return STORIES_DIR / s / "story_context" / "context.log"
+
+    def append_to_log(self, msg: Dict[str, Any]):
+        """Append a single message to the append-only log file."""
+        log_entry = format_log_entry(msg)
+        if not log_entry:
+            return
+        
+        if self.current_mode == "story" and self.active_story:
+            log_path = self.get_story_log_path()
+        elif self.current_mode == "chat" and self.current_role:
+            log_path = self.get_role_log_path()
+        else:
+            return
+        
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(log_entry)
+        except Exception as e:
+            print(f"❌ Error appending to log {log_path}: {e}")
+
+    def rewrite_log_from_history(self):
+        """Rewrite the entire log file from current chat_history (used after .del)."""
+        if self.current_mode == "story" and self.active_story:
+            log_path = self.get_story_log_path()
+        elif self.current_mode == "chat" and self.current_role:
+            log_path = self.get_role_log_path()
+        else:
+            return
+        
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "w", encoding="utf-8") as f:
+                for msg in self.chat_history:
+                    entry = format_log_entry(msg)
+                    if entry:
+                        f.write(entry)
+        except Exception as e:
+            print(f"❌ Error rewriting log {log_path}: {e}")
+
     def get_backup_dir(self) -> Path:
         """Returns the backup folder for the active story, or for chats."""
         if self.current_mode == "story" and self.active_story:
@@ -265,6 +329,7 @@ class BotInstance:
                 and self._history_signature(self.chat_history) != self._history_signature(new_history)):
             backup_path = self.backup_current_history(reason=reason)
         self.chat_history = new_history
+        self.rewrite_log_from_history()
         return backup_path
 
     def backup_current_history(self, reason: str = "") -> Optional[Path]:

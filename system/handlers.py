@@ -117,10 +117,47 @@ def estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
+async def send_typing_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Sends a typing indicator when the current context supports it.
+
+    The web command endpoint uses a lightweight mock context without a
+    ``bot`` attribute, so shared summary handlers must not assume Telegram's
+    full context object is present.
+    """
+    try:
+        chat = getattr(update, "effective_chat", None)
+        bot_api = getattr(context, "bot", None)
+        if chat is not None and bot_api is not None:
+            await bot_api.send_chat_action(chat_id=chat.id, action="typing")
+    except Exception:
+        pass
+
+
 def build_full_system_prompt(bot: 'BotInstance') -> str:
     """Build the complete system prompt including role, persona, characters, and scenes."""
     role_content = get_role_content(bot.current_role)
+    # Inject story writer description in story mode
+    if bot.current_mode == "story":
+        try:
+            from .config import SETTINGS_DIR
+            writer_path = SETTINGS_DIR / "story_mode" / "story_writer.txt"
+            if writer_path.exists():
+                writer_desc = writer_path.read_text(encoding='utf-8').strip()
+                if writer_desc:
+                    role_content += f"\n\nSTORY WRITER: {writer_desc}"
+        except Exception:
+            pass
+    # Inject smut intensity description from settings
+    try:
+        from .config import SETTINGS_DIR
+        intensity_path = SETTINGS_DIR / "intensity_levels" / f"{bot.smut_intensity}.txt"
+        if intensity_path.exists():
+            intensity_desc = intensity_path.read_text(encoding='utf-8').strip()
+            if intensity_desc:
+                role_content += f"\n\nSMUT INTENSITY ({bot.smut_intensity}): {intensity_desc}"
     
+    except Exception:
+        pass
     # Include persona if set
     if bot.current_persona:
         persona_content = get_persona_content(bot.current_persona)
@@ -215,22 +252,22 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.help` / `.h` - Show this command list\n"
         "• `.role` / `.r` - List roles; `.role N` switches role\n"
         "• `.role i` / `.role image` / `.r i` / `.r image` - List all roles with their images\n"
-        "• `.reload` - Reload current role; `.image` - Show its image\n"
-        "• `.rs [N]` / `.rolesummary [N]` - Summarize the current role\n"
+        "• `.reload` - Reload current role; `.image` - Show role/persona images (chat) or story/character images (story)\n"
+        "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
         "• `.roles` - List all available roles (chat mode only)\n\n"
         "*Personas (user identity)*\n"
         "• `.persona` / `.per` - List personas; `.persona N` switches persona\n"
         "• `.persona i` / `.persona image` - List all personas with their images\n"
-        "• `.persona clear` - Clear current persona\n\n"
+        "• `.persona clear` - Clear current persona\n"
+        "• `.summary per [N]` / `.summary persona [N]` - Summarize the active persona\n\n"
         "*Providers and models*\n"
         "• `.provider` / `.p` - List providers; `.provider N` switches provider\n"
         "• `.model` / `.m` - List models; `.model N` switches model\n"
         "• `.mf [NAME|n|next|prev]` / `.modelsfiltered` - Filter/select models on any provider\n"
         "• `.think` - Toggle think mode\n"
-        "• `.llmctx [Nk]` / `.mc` / `.mcontext` - Show/set context size, e.g. `8k`\n\n"
+        "• `.context [Nk]` / `.c` - Show/set model context size, e.g. `8k`\n\n"
         "*Stories*\n"
         "• `.story select` - List stories; `.story select NAME|N` activates one\n"
-        "• `.story save NAME` / `.store save NAME` - Save assistant story text\n"
         "• `.stories` / `.st` - List stories (story mode only); `.st [N]` selects story\n"
         "• `.stories image` / `.stories i` - Show story thumbnails\n"
         "• `.char` - List characters; `.char [N|NAME] [on|off]` toggles one\n"
@@ -241,17 +278,14 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.element edit N`; `.element save NAME TEXT`\n"
         "• `.install GIST_ID_OR_URL` - Install a role or story from a GitHub Gist\n\n"
         "*Chats and history*\n"
-        "• `.chat` / `.chats` / `.c` - List saved chats\n"
-        "• `.chat save NAME`; `.chat load NAME`\n"
         "• `.clear` - Clear conversation memory; backs up the chat or story first\n"
         "• `.clean` / `.cl` - Clear memory, back it up, and remove chat messages\n"
         "• `.mode [chat|story]` / `.mo` - Show or change mode\n"
-        f"• `.recap [N]` - Summarize recent conversation (token-limited), with optional prompt N\n"
+        f"• `.recap [N]` / `.summary chat [N]` - Summarize recent conversation (token-limited), with optional prompt N\n"
         "• `.ask QUESTION` - Ask about conversation history\n"
         "• `.last [N]` - Show recent messages (3 by default)\n"
         "• `.length [N]` / `.len [N]` / `.l [N]` - Set target response length (~N words); `.length clear` resets\n"
-        "• `.del` - Delete last exchange; `.resend` - Retry last user message\n"
-        "• `.context [Nk]` - Show/set history context limit in tokens (e.g., `16k`)\n\n"
+        "• `.del` - Delete last exchange; `.resend` - Retry last user message\n\n"
         "*Settings and status*\n"
         "• `.status` / `.s` - Show current settings\n"
         "• `.verbose` / `.v` - Toggle response details\n"
@@ -535,12 +569,12 @@ async def list_personas_with_images(update: Update, context: ContextTypes.DEFAUL
 
 async def persona_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Lists available personas or switches to a new one.
-    Usage:
-      .persona              - List all personas
-      .persona [number]     - Switch to persona by number
-      .persona i / image    - List personas with images
-    """
+Lists available personas or switches to a new one.
+Usage:
+  .persona              - List all personas
+  .persona [number]     - Switch to persona by number
+  .persona i / image    - List personas with images
+"""
     if update.effective_user.id != get_telegram_user_id():
         return
 
@@ -589,7 +623,6 @@ async def persona_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_persona_image(update, context, bot.current_persona)
     except:
         await reply_and_log(update, "❌ Use `.persona [number]`, `.persona i`, or `.persona clear`", bot=bot)
-    await reply_and_log(update, f"🖼️ No image found for role `{display_name}`.", bot=bot)
 
 
 async def list_roles_with_images(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -630,118 +663,161 @@ async def list_roles_with_images(update: Update, context: ContextTypes.DEFAULT_T
             await reply_and_log(update, f"🖼️ {caption} — *No image*", bot=bot)
 
 
+# Image extensions in priority order (matches `.stories image` thumbnails).
+IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"]
+# Media extensions add MP4 last, so a static image always wins for characters.
+MEDIA_EXTENSIONS = IMAGE_EXTENSIONS + [".mp4"]
+
+
+async def send_media_file(message, media_path: Path, caption: Optional[str] = None) -> bool:
+    """Sends an image/video file as a photo or video. Returns True on success."""
+    try:
+        with open(media_path, 'rb') as media:
+            if media_path.suffix.lower() == ".mp4":
+                await message.reply_video(video=media, caption=caption)
+            else:
+                await message.reply_photo(photo=media, caption=caption)
+        return True
+    except Exception as e:
+        print(f"⚠️ Failed to send media {media_path.name}: {e}")
+        return False
+
+
+def find_story_image(story_name: str) -> Optional[Path]:
+    """Returns a story's cover image (`thumb.*`, else the first file in `images/`)."""
+    story_dir = STORIES_DIR / story_name
+    for ext in IMAGE_EXTENSIONS:
+        thumb = story_dir / f"thumb{ext}"
+        if thumb.exists():
+            return thumb
+    images_dir = story_dir / "images"
+    if images_dir.exists():
+        for ext in IMAGE_EXTENSIONS:
+            matches = sorted(images_dir.glob(f"*{ext}"))
+            if matches:
+                return matches[0]
+    return None
+
+
+def find_character_images(story_name: str) -> List[Path]:
+    """Returns one image per character in a story (static image preferred over MP4)."""
+    chars_dir = get_story_characters_dir(story_name)
+    if not chars_dir or not chars_dir.exists():
+        return []
+    stems = sorted({f.stem for f in chars_dir.iterdir() if f.suffix.lower() in MEDIA_EXTENSIONS})
+    images = []
+    for stem in stems:
+        for ext in MEDIA_EXTENSIONS:
+            candidate = chars_dir / f"{stem}{ext}"
+            if candidate.exists():
+                images.append(candidate)
+                break
+    return images
+
+
+async def show_story_image(update: Update, context: ContextTypes.DEFAULT_TYPE, story_name: str) -> bool:
+    """Displays a story's cover image. Returns True if an image was sent."""
+    img_path = find_story_image(story_name)
+    if not img_path:
+        return False
+    caption = f"📖 `{format_story_display(story_name)}`"
+    return await send_media_file(update.message, img_path, caption)
+
+
+async def show_character_images(update: Update, context: ContextTypes.DEFAULT_TYPE, story_name: str) -> int:
+    """Displays every character image for a story. Returns the number sent."""
+    bot = get_bot(context, update)
+    sent = 0
+    for img_path in find_character_images(story_name):
+        name = img_path.stem
+        active = "✅ " if name in bot.active_characters else ""
+        caption = f"👥 {active}`{format_role_display(name)}`"
+        if await send_media_file(update.message, img_path, caption):
+            sent += 1
+    return sent
+
+
+async def show_story_images(update: Update, context: ContextTypes.DEFAULT_TYPE, story_name: str):
+    """Shows a story's cover image plus its character images (used by `.image`)."""
+    bot = get_bot(context, update)
+    display_name = format_story_display(story_name)
+
+    story_sent = await show_story_image(update, context, story_name)
+    characters_sent = await show_character_images(update, context, story_name)
+
+    if not story_sent and not characters_sent:
+        await reply_and_log(update, f"🖼️ No images found for story `{display_name}`.", bot=bot)
+
+
 async def image_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Shows the current role's image.
+    Shows images for the current context:
+    - Chat mode: the current role image and persona image
+    - Story mode: the active story image and its character images
     Usage: .image
     """
     if update.effective_user.id != get_telegram_user_id():
         return
 
     bot = get_bot(context, update)
+
+    if bot.current_mode == "story":
+        if not bot.active_story:
+            await reply_and_log(update, "❌ No active story. Use `.story select <name>` first.", bot=bot)
+            return
+        await show_story_images(update, context, bot.active_story)
+        return
+
     await show_role_image(update, context, bot.current_role)
+    if bot.current_persona:
+        await show_persona_image(update, context, bot.current_persona)
 
 
-async def chat_actions(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def clear_actions(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Handles chat-related actions: .clear, .chat save, and .chat load.
-    Providing no arguments lists saved chats.
+    Handles memory clearing actions: .clear, .clean, and .cl.
     """
     if update.effective_user.id != get_telegram_user_id():
         return
 
     bot = get_bot(context, update)
     first_word = update.message.text.lower().split()[0] if update.message.text else ""
-    is_clear = first_word in [".clear", "clear"]
     is_clean = first_word in [".clean", ".cl", "clean", "cl"]
 
-    if is_clear or is_clean:
-        # Preserve the conversation before wiping it from memory and disk.
-        backup_path = bot.backup_current_history(reason="clear")
+    # Preserve the conversation before wiping it from memory and disk.
+    backup_path = bot.backup_current_history(reason="clear")
 
-        if is_clean:
-            chat_id = update.effective_chat.id
-            # Physically delete messages from Telegram UI (Bottom-to-Top)
-            for msg in reversed(bot.chat_history[1:]):
-                for mid in reversed(msg.get("msg_ids", [])):
-                    try:
-                        await context.bot.delete_message(chat_id=chat_id, message_id=mid)
-                    except:
-                        pass
+    if is_clean:
+        chat_id = update.effective_chat.id
+        # Physically delete messages from Telegram UI (Bottom-to-Top)
+        for msg in reversed(bot.chat_history[1:]):
+            for mid in reversed(msg.get("msg_ids", [])):
+                try:
+                    await context.bot.delete_message(chat_id=chat_id, message_id=mid)
+                except:
+                    pass
 
-        # Reset history to only the system prompt
-        if bot.chat_history and bot.chat_history[0]["role"] == "system":
-            bot.chat_history = [bot.chat_history[0]]
-        else:
-            bot.chat_history = [{"role": "system", "content": get_role_content(bot.current_role), "msg_ids": [], "is_command": False}]
+    # Filter history: keep only system prompt, clear all conversation messages
+    if bot.chat_history and bot.chat_history[0]["role"] == "system":
+        # Keep only the system prompt, discard all user/assistant messages
+        bot.chat_history = [bot.chat_history[0]]
+    else:
+        # No system prompt found, create one and clear history
+        bot.chat_history = [{"role": "system", "content": get_role_content(bot.current_role), "msg_ids": [], "is_command": False}]
+    bot.save_active_context_and_status()
+    bot.rewrite_log_from_history()
 
-        bot.save_active_context_and_status()
+    notice = "🧹 Chat and UI cleaned." if is_clean else "✨ Memory cleared."
+    if backup_path:
+        notice += f" Backup: `{backup_path.name}`"
+    await reply_transient(update, context, notice)
 
-        notice = "🧹 Chat and UI cleaned." if is_clean else "✨ Memory cleared."
-        if backup_path:
-            notice += f" Backup: `{backup_path.name}`"
-        await reply_transient(update, context, notice)
-        return
 
-    if not context.args:
-        files = sorted(CHAT_SESSIONS_DIR.glob("*.json"))
-        if not files:
-            await update.message.reply_text("📂 No saved chats found.")
-            return
-
-        chat_names = [f.stem for f in files if "last_session" not in f.name]
-        text = f"📂 **Saved Chats on Disk (Bot: {bot.name}):**\n" + "\n".join([f"• `{name}`" for name in chat_names])
-        await reply_and_log(update, text, bot=bot)
-        return
-
-    cmd = context.args[0].lower()
-    if cmd == "save" and len(context.args) > 1:
-        target_name = context.args[1]
-        bot.save_session(target_name)
-        ctx_file = CHAT_CONTEXT_DIR / f"{target_name}.txt"
-        ctx_file.write_text(format_context_text(bot.chat_history), encoding='utf-8')
-        st_file = CHAT_CONFIG_DIR / f"{target_name}.status"
-        with open(st_file, 'w', encoding='utf-8') as f:
-            json.dump(get_bot_status_dict(bot), f, indent=4, ensure_ascii=False)
-        await reply_and_log(update, f"💾 Saved as `{target_name}`", bot=bot)
-    elif cmd == "load" and len(context.args) > 1:
-        target_name = context.args[1]
-        if tracker.is_chat_in_use(target_name, bot.name):
-            owner = tracker.get_chat_owner(target_name)
-            await reply_and_log(update, f"❌ Chat `{target_name}` is currently in use by bot `{owner}`. No two bots can use the same role or chat.", bot=bot)
-            return
-
-        bot.save_current_context()
-        bot.save_current_status()
-
-        # Preserve the live conversation before replacing it with the saved one.
-        backup_path = bot.backup_current_history(reason=f"chat_load:{target_name}")
-
-        loaded = bot.load_session(target_name, backup=False)
-        if not loaded:
-            ctx_file = CHAT_CONTEXT_DIR / f"{target_name}.txt"
-            if ctx_file.exists():
-                bot.current_role = target_name
-                bot.load_role_context_and_status(target_name, backup=False)
-                loaded = True
-
-        if loaded:
-            tracker.claim_chat(target_name, bot.name)
-            bot.save_session("last_session")
-            notice = f"📂 Loaded `{target_name}`"
-            if backup_path:
-                notice += f"\n💾 Backup: `{backup_path.name}`"
-            await reply_and_log(update, notice, bot=bot)
-
-            recent = bot.chat_history[1:][-5:]
-            if recent:
-                await reply_and_log(update, "📜 **Recent History Preview:**", bot=bot)
-                for msg in recent:
-                    icon = "👤" if msg.get('role') == 'user' else "🤖"
-                    text = f"{icon} {msg.get('content', '')}"
-                    await reply_and_log(update, text, is_command=True, bot=bot)
-        else:
-            await reply_and_log(update, f"❌ Could not load chat `{target_name}`", bot=bot)
+async def chat_actions(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Legacy shim for clear_actions kept for test backward-compatibility.
+    """
+    await clear_actions(update, context)
 
 
 async def resend_last_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -777,6 +853,7 @@ async def resend_last_message(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     if last_user_msg:
         bot.save_session("last_session")
+        bot.rewrite_log_from_history()
         await handle_message(update, context, incoming_text=last_user_msg)
     else:
         await reply_and_log(update, "❌ Could not find a user message to resend.", bot=bot)
@@ -846,6 +923,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, inc
     if not incoming_text:
         user_entry["msg_ids"] = [update.message.message_id]
     bot.chat_history.append(user_entry)
+    bot.append_to_log(user_entry)
     bot.save_active_context_and_status()
 
     # Token-based history truncation
@@ -897,6 +975,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, inc
             sent_ids.append(sent_msg.message_id)
 
         bot.chat_history.append({"role": "assistant", "content": reply, "msg_ids": sent_ids, "is_command": False})
+        bot.append_to_log(bot.chat_history[-1])
         bot.save_active_context_and_status()
 
         if bot.voice_mode:
@@ -940,8 +1019,8 @@ async def toggle_think(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_transient(update, context, f"Think Mode: {'ON 🧠' if bot.think_mode else 'OFF ⚡'}")
 
 
-async def llmcontext_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Sets or shows the LLM context window (num_ctx). Requires 'k' suffix."""
+async def context_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Sets or shows the LLM model context window (num_ctx). Requires 'k' suffix to set."""
     if update.effective_user.id != get_telegram_user_id():
         return
 
@@ -958,28 +1037,22 @@ async def llmcontext_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     try:
         num = int(val[:-1]) * 1024
-
-        # Validate against current history budget (context_limit)
-        system_prompt = build_full_system_prompt(bot)
-        system_tokens = estimate_tokens(system_prompt)
-        max_safe_history = max(256, int(num * 0.75) - system_tokens)
-        
-        if bot.context_limit > max_safe_history:
-            await reply_and_log(
-                update,
-                f"⚠️ Warning: Model context `{val}` ({num} tokens) may be too small for current history budget.\n"
-                f"Current history budget (context_limit): {bot.context_limit} tokens\n"
-                f"System prompt estimate: ~{system_tokens} tokens\n"
-                f"Max safe history budget at this num_ctx: ~{max_safe_history} tokens ({max_safe_history // 1024}k)\n"
-                f"Consider reducing with `.context {max_safe_history // 1024}k` after this change.",
-                bot=bot
-            )
-
         bot.generation_options["num_ctx"] = num
+        bot.context_limit = num
         bot.save_active_context_and_status()
         await reply_transient(update, context, f"✅ Model context window set to `{num}` ({val}).")
     except ValueError:
         await reply_and_log(update, "❌ Error: Invalid number format. Use e.g., 8k.", bot=bot)
+
+
+async def llmcontext_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Backward-compatibility wrapper for context_command."""
+    await context_command(update, context)
+
+
+async def set_context_limit(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Backward-compatibility wrapper for context_command."""
+    await context_command(update, context)
 
 
 async def toggle_verbose(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1085,12 +1158,12 @@ async def narrator_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def nar_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Lists TTS voices or selects one.
-    Usage:
-      .nar              - List all voices with their numbers
-      .nar [n]          - Select voice number n
-      .nar [voice name] - Select a voice by name, e.g. `.nar sonia`
-    """
+Lists TTS voices or selects one.
+Usage:
+  .nar              - List all voices with their numbers
+  .nar [n]          - Select voice number n
+  .nar [voice name] - Select a voice by name, e.g. `.nar sonia`
+"""
     if update.effective_user.id != get_telegram_user_id():
         return
 
@@ -1151,25 +1224,35 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     display_name = format_role_display(bot.current_role)
     persona_display = format_role_display(bot.current_persona) if bot.current_persona else "None"
     if bot.voice_mode:
-        voice_status = f"🎙️ Voice: `{bot.voice_name}` Speed: `{describe_speed(bot.voice_speed)}`\n"
+        voice_status = f"🎙️ Voice: `{bot.voice_name}` Speed: `{describe_speed(bot.voice_speed)}`"
     else:
-        voice_status = "Voice mode off\n"
-    status_text = (
-        f"📊 **Status (Bot: {bot.name})**\n---\n"
-        f"🌐 Provider: `{display}`\n"
-        f"🧠 Model: `{bot.current_model}`\n"
-        f"🎭 Role: `{display_name}`\n"
-        f"👤 Persona: `{persona_display}`\n"
-        f"📖 Mode: `{bot.current_mode}`\n"
-        f"📝 Trace Mode: `{'ON' if bot.trace_mode else 'OFF'}`\n"
-        f"{voice_status}"
-        f"😴 Lazy Mode: `{'ON' if bot.lazy_mode else 'OFF'}`\n"
-        f"👥 Active Chars: `{', '.join(bot.active_characters) if bot.active_characters else 'None'}`\n"
-        f"🎬 Active Scenes: `{', '.join(bot.active_scenes) if bot.active_scenes else 'None'}`\n"
-        f"💾 Context: ~{total_estimated//1024}.{total_estimated%1024//100}k used of {bot.context_limit//1024}k tokens (≈{len(bot.chat_history)-1} msgs, {size_kb}KB)\n"
-        f"📏 Length: `{f'~{bot.response_length} words' if bot.response_length else 'None'}`\n"
-        f"🧠 LLM Ctx: `{bot.generation_options['num_ctx']}`"
-    )
+        voice_status = "Voice mode off"
+
+    is_story_mode = bot.current_mode == "story"
+
+    # Mode-aware layout:
+    #   Mode / Role / Persona / Chars / Scenes, then Provider / Model, then
+    #   Voice / Lazy / Context / Length / Trace.
+    # Story mode hides Role and Persona (they come from the story), while chat
+    # mode hides the active characters and story elements.
+    status_lines = [f"📖 Mode: `{bot.current_mode}`"]
+    if not is_story_mode:
+        status_lines.append(f"🎭 Role: `{display_name}`")
+        status_lines.append(f"👤 Persona: `{persona_display}`")
+    else:
+        status_lines.append(f"👥 Active Chars: `{', '.join(bot.active_characters) if bot.active_characters else 'None'}`")
+        status_lines.append(f"🎬 Active Scenes: `{', '.join(bot.active_scenes) if bot.active_scenes else 'None'}`")
+
+    status_lines.append(f"🌐 Provider: `{display}`")
+    status_lines.append(f"🧠 Model: `{bot.current_model}`")
+
+    status_lines.append(voice_status)
+    status_lines.append(f"😴 Lazy Mode: `{'ON' if bot.lazy_mode else 'OFF'}`")
+    status_lines.append(f"💾 Context: ~{total_estimated//1024}.{total_estimated%1024//100}k used of {bot.context_limit//1024}k tokens (≈{len(bot.chat_history)-1} msgs, {size_kb}KB)")
+    status_lines.append(f"📏 Length: `{f'~{bot.response_length} words' if bot.response_length else 'None'}`")
+    status_lines.append(f"📝 Trace Mode: `{'ON' if bot.trace_mode else 'OFF'}`")
+
+    status_text = "\n".join(status_lines)
     await reply_and_log(update, status_text, bot=bot)
 
 
@@ -1210,6 +1293,7 @@ async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     Asks a question about the conversation history.
     Does not include roles, characters, or scenes.
     The question and result are not saved to context.
+    Respects chat/story mode: chat mode includes all messages, story mode includes only assistant narrative.
     """
     if update.effective_user.id != get_telegram_user_id():
         return
@@ -1223,6 +1307,15 @@ async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     system_prompt = "You are a helpful assistant. Use the conversation history provided to answer the user's question accurately. Do not adopt any persona."
     system_tokens = estimate_tokens(system_prompt)
     history = bot.chat_history[1:]  # Exclude system message
+    
+    # Filter history based on mode (same logic as normal message handler)
+    if bot.current_mode == "story":
+        # Story mode: only narrative assistant responses (not command outputs)
+        history = [m for m in history if m["role"] == "assistant" and not m.get("is_command")]
+    else:
+        # Chat mode: all non-command messages
+        history = [m for m in history if not m.get("is_command")]
+    
     history_subset = truncate_history_by_tokens(history, system_tokens, bot.context_limit)
     payload = [{"role": "system", "content": system_prompt}]
     payload.extend(history_subset)
@@ -1282,54 +1375,8 @@ async def delete_last_message(update: Update, context: ContextTypes.DEFAULT_TYPE
                     pass
 
     bot.save_active_context_and_status()
+    bot.rewrite_log_from_history()
     await reply_and_log(update, "🗑️ Deleted last entries from history and chat.", bot=bot)
-
-
-async def set_context_limit(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Sets the token budget for conversation history sent to the LLM (e.g., 16k)."""
-    if update.effective_user.id != get_telegram_user_id():
-        return
-
-    bot = get_bot(context, update)
-    if not context.args:
-        msg = f"📊 Current context limit: {bot.context_limit} tokens (~{bot.context_limit // 1024}k)"
-        await reply_and_log(update, escape_markdown(msg), bot=bot)
-        return
-
-    val = context.args[0].lower()
-    if not val.endswith("k"):
-        await reply_and_log(update, "❌ Error: Context must be specified with 'k' (e.g., 8k, 16k, 32k).", bot=bot)
-        return
-
-    try:
-        num = int(val[:-1]) * 1024
-        if num < 256:
-            await reply_and_log(update, "❌ Context limit must be at least 256 tokens.", bot=bot)
-            return
-
-        # Validate against model's max context (num_ctx)
-        num_ctx = bot.generation_options.get("num_ctx", 4096)
-        system_prompt = build_full_system_prompt(bot)
-        system_tokens = estimate_tokens(system_prompt)
-        # Reserve ~25% for system prompt + response headroom
-        max_safe_limit = max(256, int(num_ctx * 0.75) - system_tokens)
-        
-        if num > max_safe_limit:
-            msg = (
-                f"⚠️ Warning: {val} ({num} tokens) exceeds safe limit for this model.\n"
-                f"Model context (num_ctx): {num_ctx} tokens\n"
-                f"System prompt estimate: ~{system_tokens} tokens\n"
-                f"Recommended max history budget: ~{max_safe_limit} tokens ({max_safe_limit // 1024}k)\n"
-                f"Setting anyway, but responses may be truncated or fail."
-            )
-            await reply_and_log(update, escape_markdown(msg), bot=bot)
-        
-        bot.context_limit = num
-        bot.save_active_context_and_status()
-        msg = f"✅ Context limit set to {num} tokens ({val})."
-        await reply_transient(update, context, escape_markdown(msg))
-    except ValueError:
-        await reply_and_log(update, "❌ Error: Invalid number format. Use e.g., 16k.", bot=bot)
 
 
 async def role_summary_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1365,9 +1412,28 @@ async def role_summary_command(update: Update, context: ContextTypes.DEFAULT_TYP
         return
 
     role_content = get_role_content(bot.current_role)
+    # Inject story writer description in story mode
+    if bot.current_mode == "story":
+        try:
+            writer_path = SETTINGS_DIR / "story_mode" / "story_writer.txt"
+            if writer_path.exists():
+                writer_desc = writer_path.read_text(encoding='utf-8').strip()
+                if writer_desc:
+                    role_content += f"\n\nSTORY WRITER: {writer_desc}"
+        except Exception:
+            pass
+    # Inject smut intensity description from settings
+    try:
+        intensity_path = SETTINGS_DIR / "intensity_levels" / f"{bot.smut_intensity}.txt"
+        if intensity_path.exists():
+            intensity_desc = intensity_path.read_text(encoding='utf-8').strip()
+            if intensity_desc:
+                role_content += f"\n\nSMUT INTENSITY ({bot.smut_intensity}): {intensity_desc}"
+    except Exception:
+        pass
     prompt = f"{instruction_text}\n\nROLE PROFILE CONTENT:\n{role_content}"
 
-    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+    await send_typing_action(update, context)
 
     try:
         summary = await generate_response([{"role": "user", "content": prompt}], bot=bot)
@@ -1377,10 +1443,81 @@ async def role_summary_command(update: Update, context: ContextTypes.DEFAULT_TYP
         await reply_and_log(update, f"❌ Role summary failed: {e}", bot=bot)
 
 
+async def persona_summary_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Generates a summary of the active user persona from personas_recap.json.
+
+    Falls back to roles_recap.json for older installs that predate the persona
+    prompt file.
+    """
+    if update.effective_user.id != get_telegram_user_id():
+        return
+
+    bot = get_bot(context, update)
+    if not bot.current_persona:
+        await reply_and_log(
+            update,
+            "❌ No persona is active. Use `.persona [n]` to select one first.",
+            bot=bot,
+        )
+        return
+
+    index = 0
+    if context.args:
+        try:
+            index = int(context.args[0]) - 1
+        except ValueError:
+            await reply_and_log(update, "❌ Usage: `.summary persona [n]` where n is a number.", bot=bot)
+            return
+
+    persona_content = get_persona_content(bot.current_persona)
+    if not persona_content:
+        display_name = format_role_display(bot.current_persona)
+        await reply_and_log(update, f"❌ Persona `{display_name}` was not found.", bot=bot)
+        return
+
+    recap_file = SETTINGS_DIR / "personas_recap.json"
+    if not recap_file.exists():
+        recap_file = SETTINGS_DIR / "roles_recap.json"
+    if not recap_file.exists():
+        await reply_and_log(
+            update,
+            f"❌ `personas_recap.json` not found in `{SETTINGS_DIR}`",
+            bot=bot,
+        )
+        return
+
+    try:
+        with open(recap_file, 'r', encoding='utf-8') as f:
+            instructions = json.load(f)
+
+        if not (0 <= index < len(instructions)):
+            await reply_and_log(
+                update,
+                f"❌ Index {index + 1} out of range. (Available: 1-{len(instructions)})",
+                bot=bot,
+            )
+            return
+
+        instruction_text = instructions[index]
+    except json.JSONDecodeError as e:
+        await reply_and_log(update, f"❌ Error parsing `{recap_file.name}`: {e}", bot=bot)
+        return
+
+    prompt = f"{instruction_text}\n\nUSER PERSONA CONTENT:\n{persona_content}"
+
+    await send_typing_action(update, context)
+
+    try:
+        summary = await generate_response([{"role": "user", "content": prompt}], bot=bot)
+        display_name = format_role_display(bot.current_persona)
+        await reply_and_log(update, f"👤 **Persona Summary: {display_name}**\n\n{summary}", bot=bot)
+    except Exception as e:
+        await reply_and_log(update, f"❌ Persona summary failed: {e}", bot=bot)
+
+
 async def story_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles story commands.
     Subcommands:
-    - save [name]
     - select [name]
     - image / i : list stories with their images
     """
@@ -1389,7 +1526,7 @@ async def story_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     bot = get_bot(context, update)
     if not context.args:
-        await reply_and_log(update, "❌ Usage: `.story save [name]` or `.story select [name]`", bot=bot)
+        await reply_and_log(update, "❌ Usage: `.story select [name]`", bot=bot)
         return
 
     subcommand = context.args[0].lower()
@@ -1399,23 +1536,7 @@ async def story_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await list_story_images(update, context)
         return
 
-    if subcommand == "save":
-        if len(context.args) < 2:
-            await reply_and_log(update, "❌ Usage: `.story save [name]`", bot=bot)
-            return
-        story_name = context.args[1]
-        assistant_content = [msg['content'] for msg in bot.chat_history if msg.get('role') == 'assistant']
-        if not assistant_content:
-            await reply_and_log(update, "ℹ️ No assistant content found to extract.", bot=bot)
-            return
-        file_path = STORIES_DIR / f"{story_name}.txt"
-        try:
-            file_path.write_text("\n\n".join(assistant_content), encoding='utf-8')
-            await reply_and_log(update, f"✅ Story extracted to `{file_path.name}`", bot=bot)
-        except Exception as e:
-            await reply_and_log(update, f"❌ Failed to save story: {e}", bot=bot)
-        return
-    elif subcommand == "select":
+    if subcommand == "select":
         if len(context.args) == 1:
             story_dirs = sorted([d for d in STORIES_DIR.iterdir() if d.is_dir()])
             if not story_dirs:
@@ -1452,7 +1573,7 @@ async def story_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply_and_log(update, f"📖 Active story set to: `{bot.active_story}`{backup_note(bot)}", bot=bot)
         return
     else:
-        await reply_and_log(update, "❌ Unknown subcommand. Use `.story save [name]` or `.story select [name]`", bot=bot)
+        await reply_and_log(update, "❌ Unknown subcommand. Use `.story select [name]`", bot=bot)
         return
 
 
@@ -1678,7 +1799,7 @@ async def recap_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     formatted_history = "\n".join([f"{msg['role'].upper()}: {msg['content']}" for msg in history_to_recap])
     recap_prompt = f"{instruction_text}\n\n{formatted_history}"
 
-    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+    await send_typing_action(update, context)
 
     try:
         summary = await generate_response([{"role": "user", "content": recap_prompt}], bot=bot)
@@ -1686,6 +1807,52 @@ async def recap_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply_and_log(update, text, bot=bot)
     except Exception as e:
         await reply_and_log(update, f"❌ Recap failed: {e}", bot=bot)
+
+
+SUMMARY_USAGE = (
+    "📋 **Summary command**\n"
+    "• `.summary r [N]` / `.summary role [N]` - Summarize the current role\n"
+    "• `.summary per [N]` / `.summary persona [N]` - Summarize the active persona\n"
+    "• `.summary chat [N]` - Summarize the current conversation"
+)
+
+
+async def summary_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Unified summary dispatcher.
+
+    Usage:
+      .summary r [N] / .summary role [N]      - Role summary
+      .summary per [N] / .summary persona [N] - User persona summary
+      .summary chat [N]                      - Conversation recap
+    """
+    if update.effective_user.id != get_telegram_user_id():
+        return
+
+    bot = get_bot(context, update)
+    args = list(context.args or [])
+
+    if not args:
+        await reply_and_log(update, SUMMARY_USAGE, bot=bot)
+        return
+
+    target = args[0].lower()
+    rest = args[1:]
+
+    if target in ("r", "role"):
+        context.args = rest
+        await role_summary_command(update, context)
+    elif target in ("per", "persona"):
+        context.args = rest
+        await persona_summary_command(update, context)
+    elif target in ("chat", "conversation"):
+        context.args = rest
+        await recap_command(update, context)
+    else:
+        await reply_and_log(
+            update,
+            f"❌ Unknown summary target `{args[0]}`.\n\n{SUMMARY_USAGE}",
+            bot=bot,
+        )
 
 
 def extract_gist_id(input_str: str) -> str:
@@ -1969,14 +2136,40 @@ async def last_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_and_log(update, text, bot=bot)
 
 
+async def smut_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Set or display SMUT intensity level (1-5)."""
+    if update.effective_user.id != get_telegram_user_id():
+        return
+    bot = get_bot(context, update)
+    if not context.args:
+        # display current
+        await reply_and_log(update, f"⚙️ Current SMUT intensity: {bot.smut_intensity}", bot=bot)
+        return
+    arg = context.args[0].lower()
+    if arg in ["clear", "reset", "off", "none"]:
+        bot.smut_intensity = 1
+        bot.save_active_context_and_status()
+        await reply_and_log(update, "⚙️ SMUT intensity reset to default (1).", bot=bot)
+        return
+    try:
+        val = int(arg)
+        if val < 1 or val > 5:
+            raise ValueError
+        bot.smut_intensity = val
+        bot.save_active_context_and_status()
+        await reply_and_log(update, f"⚙️ SMUT intensity set to {val}.", bot=bot)
+    except ValueError:
+        await reply_and_log(update, "❌ Usage: `.smut [1-5]` or `.smut clear` to reset.", bot=bot)
+
+
 async def length_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Sets, displays, or clears target response length for the LLM.
-    Usage:
-        .length [n] / .l [n]  - Instructs LLM to return response of ~n words
-        .length clear         - Clears response length restriction
-        .length               - Displays current response length setting
-    """
+Sets, displays, or clears target response length for the LLM.
+Usage:
+    .length [n] / .l [n]  - Instructs LLM to return response of ~n words
+    .length clear         - Clears response length restriction
+    .length               - Displays current response length setting
+"""
     if update.effective_user.id != get_telegram_user_id():
         return
 
@@ -2178,15 +2371,15 @@ async def element_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def mf_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Filters models by partial name and allows selection from the filtered list.
 
-    Works on any provider that can list models (Ollama, OpenRouter, llama.cpp,
-    Gemini, NVIDIA NIM, ...).
+Works on any provider that can list models (Ollama, OpenRouter, llama.cpp,
+Gemini, NVIDIA NIM, ...).
 
-    Usage:
-        .mf [partial_name]  - Filter models by partial name and show/store the filtered list
-        .mf [n]             - Select model by index from the stored filtered list
-        .mf next|prev       - Cycle through the stored filtered list
-        .mf                 - Show the current stored filtered list
-    """
+Usage:
+    .mf [partial_name]  - Filter models by partial name and show/store the filtered list
+    .mf [n]             - Select model by index from the stored filtered list
+    .mf next|prev       - Cycle through the stored filtered list
+    .mf                 - Show the current stored filtered list
+"""
     if update.effective_user.id != get_telegram_user_id():
         return
 
@@ -2288,7 +2481,7 @@ async def h_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def c_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await chat_actions(update, context)
+    await context_command(update, context)
 
 
 LAZY_COMMAND_MAP = {
@@ -2302,20 +2495,20 @@ LAZY_COMMAND_MAP = {
     "think": toggle_think, "verbose": toggle_verbose, "v": toggle_verbose,
     "trace": toggle_trace, "voice": toggle_voice, "lazy": toggle_lazy, "lz": toggle_lazy,
     "nar": nar_command, "narrator": narrator_command,
-    "chat": chat_actions, "chats": chat_actions, "c": c_command,
     "rs": role_summary_command, "rolesummary": role_summary_command,
+    "summary": summary_command,
     "mf": mf_command, "modelsfiltered": mf_command,
-    "clear": chat_actions, "clean": chat_actions, "cl": chat_actions,
-    "del": delete_last_message, "context": set_context_limit,
-    "recap": recap_command, "story": story_command, "store": story_command,
+    "clear": clear_actions, "clean": clear_actions, "cl": clear_actions,
+    "smut": smut_command,
+    "del": delete_last_message, "context": context_command, "c": c_command,
+    "recap": recap_command, "story": story_command,
     "stories": stories_command, "st": st_command,
     "last": last_command, "length": length_command, "len": length_command, "l": length_command, "ask": ask_command,
     "mode": mode_command, "mo": mode_command,
     "status": status_command, "s": s_command,
     "resend": resend_last_message, "char": char_command,
     "element": element_command, "el": element_command,
-    "install": install_command,
-    "llmctx": llmcontext_command, "mc": llmcontext_command, "mcontext": llmcontext_command
+    "install": install_command
 }
 
 
@@ -2359,21 +2552,19 @@ def setup_handlers(app: Application):
     app.add_handler(PrefixHandler(".", "lazy", toggle_lazy))
     app.add_handler(PrefixHandler(".", "lz", toggle_lazy))
     app.add_handler(PrefixHandler(".", "v", toggle_verbose))
-    app.add_handler(PrefixHandler(".", "chat", chat_actions))
-    app.add_handler(PrefixHandler(".", "chats", chat_actions))
-    app.add_handler(PrefixHandler(".", "c", c_command))
     app.add_handler(PrefixHandler(".", "rs", role_summary_command))
     app.add_handler(PrefixHandler(".", "rolesummary", role_summary_command))
+    app.add_handler(PrefixHandler(".", "summary", summary_command))
     app.add_handler(PrefixHandler(".", "mf", mf_command))
     app.add_handler(PrefixHandler(".", "modelsfiltered", mf_command))
-    app.add_handler(PrefixHandler(".", "clear", chat_actions))
-    app.add_handler(PrefixHandler(".", "clean", chat_actions))
-    app.add_handler(PrefixHandler(".", "cl", chat_actions))
+    app.add_handler(PrefixHandler(".", "clear", clear_actions))
+    app.add_handler(PrefixHandler(".", "clean", clear_actions))
+    app.add_handler(PrefixHandler(".", "cl", clear_actions))
     app.add_handler(PrefixHandler(".", "del", delete_last_message))
-    app.add_handler(PrefixHandler(".", "context", set_context_limit))
+    app.add_handler(PrefixHandler(".", "context", context_command))
+    app.add_handler(PrefixHandler(".", "c", c_command))
     app.add_handler(PrefixHandler(".", "recap", recap_command))
     app.add_handler(PrefixHandler(".", "story", story_command))
-    app.add_handler(PrefixHandler(".", "store", story_command))
     app.add_handler(PrefixHandler(".", "stories", stories_command))
     app.add_handler(PrefixHandler(".", "st", st_command))
     app.add_handler(PrefixHandler(".", "roles", roles_command))
@@ -2387,9 +2578,6 @@ def setup_handlers(app: Application):
     app.add_handler(PrefixHandler(".", "status", status_command))
     app.add_handler(PrefixHandler(".", "s", s_command))
     app.add_handler(PrefixHandler(".", "resend", resend_last_message))
-    app.add_handler(PrefixHandler(".", "llmctx", llmcontext_command))
-    app.add_handler(PrefixHandler(".", "mc", llmcontext_command))
-    app.add_handler(PrefixHandler(".", "mcontext", llmcontext_command))
     app.add_handler(PrefixHandler(".", "char", char_command))
     app.add_handler(PrefixHandler(".", "element", element_command))
     app.add_handler(PrefixHandler(".", "el", element_command))

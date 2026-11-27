@@ -1907,6 +1907,8 @@ async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     The question and result are not saved to context.
 
+    Respects chat/story mode: chat mode includes all messages, story mode includes only assistant narrative.
+
     """
 
     if update.effective_user.id != TELEGRAM_USER_ID:
@@ -1927,7 +1929,27 @@ async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     question = " ".join(context.args)
 
-    history_subset = bot.chat_history[1:][-bot.context_limit:]
+    history = bot.chat_history[1:]  # Exclude system message
+
+    
+
+    # Filter history based on mode (same logic as normal message handler)
+
+    if bot.current_mode == "story":
+
+        # Story mode: only narrative assistant responses (not command outputs)
+
+        history = [m for m in history if m["role"] == "assistant" and not m.get("is_command")]
+
+    else:
+
+        # Chat mode: all non-command messages
+
+        history = [m for m in history if not m.get("is_command")]
+
+    
+
+    history_subset = history[-bot.context_limit:]
 
     payload = [{"role": "system", "content": "You are a helpful assistant. Use the conversation history provided to answer the user's question accurately. Do not adopt any persona."}]
 

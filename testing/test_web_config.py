@@ -46,7 +46,7 @@ async def run():
         resp = await client.get("/api/config")
         check("status 200", resp.status == 200, f"got {resp.status}")
         data = await resp.json()
-        for key in ("user_id", "debug", "gist_github_token", "bots", "providers"):
+        for key in ("user_id", "debug", "gist_github_token", "imgbb_api_key", "bots", "providers"):
             check(f"has '{key}'", key in data)
         check("bots is list", isinstance(data.get("bots"), list))
         check("providers is list", isinstance(data.get("providers"), list))
@@ -96,6 +96,7 @@ async def run():
         try:
             cfg.CONFIG_PATH = tmp_path
             payload = await (await client.get("/api/config")).json()
+            payload["imgbb_api_key"] = "test-imgbb-key"
             resp = await client.post("/api/config", json=payload)
             check("POST 200", resp.status == 200, f"got {resp.status} ({await resp.text()})")
             saved = await resp.json()
@@ -108,6 +109,10 @@ async def run():
             written_names = [p.get("name") for p in written.get("PROVIDERS", [])]
             check("provider names round-trip", written_names == orig_provider_names,
                   f"expected {orig_provider_names}, got {written_names}")
+            check("IMGBB_API_KEY saved", written.get("IMGBB_API_KEY") == "test-imgbb-key",
+                  written.get("IMGBB_API_KEY"))
+            check("IMGBB_API_KEY live after reload",
+                  cfg.get_imgbb_api_key() == "test-imgbb-key", cfg.get_imgbb_api_key())
 
             # After write+reload the in-memory containers must still be live.
             check("providers dict repopulated", len(cfg.providers) == len(orig_provider_names),

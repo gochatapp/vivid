@@ -206,7 +206,13 @@ NOTE: commands documentation (this section) may not be the most up to date. For 
 - `.role` / `.r` — List available role profiles.
 - `.role [n]` — Switch to a role by index.
 - `.reload` — Reload the current role's text file from disk (updates the system prompt in history).
+- `.image` — Show images for the current mode: the role image plus the persona image in chat mode, or the story cover plus character images in story mode.
 - `.rs [n]` / `.rolesummary [n]` — Summarize the current role profile using a prompt template from `roles_recap.json`.
+- `.summary r [n]` / `.summary role [n]` — Unified role summary alias (same as `.rs`).
+
+### 👤 Personas (user identity)
+- `.persona` / `.per` — List personas; `.persona [n]` switches persona.
+- `.summary per [n]` / `.summary persona [n]` — Summarize the active persona using `personas_recap.json`.
 
 ### 👤 Characters
 - `.char` — List characters and their active status.
@@ -240,7 +246,7 @@ NOTE: commands documentation (this section) may not be the most up to date. For 
 - `.clean` / `.cl` — Back up, wipe memory, and delete messages from the Telegram UI.
 - `.mode` / `.mo` [chat/story] — Toggle history behavior (full history vs. assistant-only for context).
 - `.recap [n]` — Summarize the current conversation history using a template from `recap.json`.
-- `.story` / `.store` save [name] — Save all assistant messages from the current chat to a text file.
+- `.summary chat [n]` — Unified conversation summary alias (same as `.recap`).
 - `.ask [text]` — Ask a question about the conversation history without affecting context.
 - `.del` — Delete the last user message and vivid's response from memory.
 - `.resend` — Remove the last user message and re-trigger generation.

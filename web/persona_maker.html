@@ -76,6 +76,18 @@
 
     #imgPreviewWrap { display: none; }
     #imgPreviewWrap.show { display: block; }
+
+    /* Collapsible LLM Configuration card (mirrors role_maker.html) */
+    details > summary {
+      list-style: none;
+      outline: none;
+    }
+    details > summary::-webkit-details-marker {
+      display: none;
+    }
+    details[open] > summary .fa-chevron-down {
+      transform: rotate(180deg);
+    }
   </style>
 </head>
 <body class="bg-[#0b0f17] text-slate-200 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
@@ -104,16 +116,44 @@
     <div class="topNav hidden"><a href="index.html">&larr; Home</a></div>
 
     <!-- Status Banner / Notifications -->
-    <div id="status" class="mb-4 px-4 py-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs font-medium transition-all flex items-center gap-2"></div>
+    <div id="status" style="display:none" class="mb-4 px-4 py-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs font-medium transition-all flex items-center gap-2"></div>
 
     <div class="grid grid-cols-1 gap-6 items-start">
       
       <div class="space-y-5">
         
+        <!-- LLM Configuration Card (Collapsible, top of the page) -->
+        <details class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+          <summary class="text-xs font-bold uppercase tracking-wider text-blue-400 flex items-center gap-2 cursor-pointer select-none">
+            <i class="fa-solid fa-server"></i> 1. LLM Configuration
+            <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+          </summary>
+          <div class="pt-3 space-y-3" id="llmConfigContent">
+            <div id="llmRow" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="outRow flex flex-col gap-1">
+                <label for="serverSelect" class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">LLM Server</label>
+                <select id="serverSelect" class="w-full rounded-lg px-2.5 py-1.5 text-xs"><option value="">Loading servers...</option></select>
+              </div>
+              <div class="outRow flex flex-col gap-1">
+                <label for="modelSelect" class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Model</label>
+                <select id="modelSelect" class="w-full rounded-lg px-2.5 py-1.5 text-xs"><option value="">Loading models...</option></select>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 pt-1 border-t border-slate-800/50">
+              <label for="modelFilter" style="font-size:11px;margin:0;color:#9aa6bd" class="whitespace-nowrap font-medium">Model filter</label>
+              <input id="modelFilter" type="text" placeholder="e.g. free" class="flex-1 rounded-lg px-2.5 py-1 text-xs" />
+              <span id="modelFilterCount" class="text-[11px] text-slate-500 whitespace-nowrap">all models</span>
+            </div>
+            <div class="hint text-[11px] text-slate-500" id="serverHint">Uncensored llama.cpp boxes are slow; Ollama cloud is faster but may refuse NSFW.</div>
+          </div>
+        </details>
+
+
         <!-- Persona & Template Selection Card -->
         <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl">
           <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-400 mb-4 flex items-center gap-2">
-            <i class="fa-solid fa-user-gear">="text-xs"></i> 1. Persona & Template Setup
+            <i class="fa-solid fa-user-gear"></i> 2. Persona &amp; Template Setup
           </h2>
 
           <div class="space-y-4">
@@ -157,7 +197,7 @@
         <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
           <div class="flex items-center justify-between">
             <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
-              <i class="fa-solid fa-feather"></i> 2. Persona Description & AI Tools
+              <i class="fa-solid fa-feather"></i> 3. Persona Description &amp; AI Tools
             </h2>
           </div>
 
@@ -167,34 +207,12 @@
             <textarea id="personaDesc" placeholder="Describe the persona in plain words..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[180px] font-mono"></textarea>
           </div>
 
-          <!-- LLM Server & Model Settings -->
-          <div class="bg-[#0b1017] p-4 rounded-xl border border-slate-800/80 space-y-3">
-            <div id="llmRow" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div class="outRow flex flex-col gap-1">
-                <label for="serverSelect" class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">LLM Server</label>
-                <select id="serverSelect" class="w-full rounded-lg px-2.5 py-1.5 text-xs"><option value="">Loading servers...</option></select>
-              </div>
-              <div class="outRow flex flex-col gap-1">
-                <label for="modelSelect" class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Model</label>
-                <select id="modelSelect" class="w-full rounded-lg px-2.5 py-1.5 text-xs"><option value="">Loading models...</option></select>
-              </div>
-            </div>
-
-            <div class="flex items-center gap-2 pt-1 border-t border-slate-800/50">
-              <label for="modelFilter" class="text-[11px] text-slate-400 font-medium whitespace-nowrap">Model Filter:</label>
-              <input id="modelFilter" type="text" placeholder="e.g. free, uncensored" class="flex-1 rounded-lg px-2.5 py-1 text-xs" />
-              <span id="modelFilterCount" class="text-[11px] text-slate-500 whitespace-nowrap">all models</span>
-            </div>
-          </div>
-
-          <!-- Primary Actions Toolbar -->
-          <div class="btnRow flex flex-wrap gap-2.5 pt-1">
+          <!-- Primary Actions Toolbar (acts on the description above) -->
+          <div class="btnRow flex flex-wrap gap-2.5">
             <button id="enhanceBtn" type="button" class="flex-1 min-w-[130px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/10 transition flex items-center justify-center gap-2 disabled:opacity-50">
               <i class="fa-solid fa-wand-magic-sparkles"></i> AI Enhance
             </button>
-            <button id="saveBtn" type="button" class="flex-1 min-w-[130px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-semibold text-sm shadow-lg shadow-indigo-500/10 transition flex items-center justify-center gap-2 disabled:opacity-50">
-              <i class="fa-solid fa-floppy-disk"></i> Save Persona
-            </button>
+
             <button id="undoBtn" type="button" class="py-2.5 px-4 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 font-medium text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-40">
               <i class="fa-solid fa-rotate-left"></i> Undo
             </button>
@@ -202,17 +220,42 @@
               <i class="fa-solid fa-trash-can"></i> Clear
             </button>
           </div>
+
+          <!-- 50-word Summary -->
+          <div class="outRow flex flex-col gap-1.5">
+            <label for="personaSummary" class="text-xs font-semibold text-slate-300">50-word Summary (for gist description)</label>
+            <textarea id="personaSummary" placeholder="Enter a 50-word summary (optional - will be auto-generated from description if AI enhanced)" class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[100px] font-mono"></textarea>
+            <p class="hint text-[10px] text-slate-500">Used as the gist description when saving to GitHub Gist. Keep it under 50 words.</p>
+          </div>
+
+          <!-- Save Actions: each button saves the persona immediately with its modality -->
+          <div class="outRow flex flex-col gap-1.5">
+            <label class="text-xs font-semibold text-slate-300">Save & Publish</label>
+            <div class="flex flex-wrap gap-2">
+              <button id="saveLocalBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-200 font-medium text-sm transition flex items-center justify-center gap-2" title="Save locally only (chats/personas/)">
+                <i class="fa-solid fa-hard-drive"></i> Save Local
+              </button>
+              <button id="saveGistBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 border border-indigo-500 text-white font-medium text-sm transition flex items-center justify-center gap-2" title="Publish to GitHub Gist (requires token in Setup)">
+                <i class="fa-solid fa-cloud-arrow-up"></i> Publish Online
+              </button>
+              <button id="saveBothBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm shadow-lg shadow-emerald-500/10 transition flex items-center justify-center gap-2" title="Save locally AND publish to GitHub Gist">
+                <i class="fa-solid fa-hard-drive"></i>
+                <i class="fa-solid fa-cloud-arrow-up"></i> Save Both
+              </button>
+            </div>
+            <p class="hint text-[10px] text-slate-500">Click any button to save immediately. Online publishing needs a GitHub token in <a href="/setup" class="text-indigo-400 hover:underline">Setup</a>.</p>
+          </div>
         </div>
 
       </div>
 
-      <div class="space-y-5">
+<div class="space-y-5">
         
         <!-- Image Generator Prompt Card -->
         <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
           <div class="flex items-center justify-between border-b border-slate-800/80 pb-3">
             <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
-              <i class="fa-regular fa-image"></i> 3. Image Prompt & Media
+              <i class="fa-regular fa-image"></i> 4. Image Prompt &amp; Media
             </h2>
             <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="personaImageDesc" type="button">
               <i class="fa-regular fa-copy"></i> Copy
@@ -301,7 +344,7 @@
     let PERSONAS = [];
     let PERSONA_CACHE = {};
     let PERSONA_IMAGE_CACHE = {};
-    let history = [];
+        let history = [];
     let historyPos = -1;
 
     async function fetchTemplateText(name) {
@@ -320,7 +363,7 @@
       const d = await r.json();
       PERSONA_CACHE[name] = d.text || "";
       PERSONA_IMAGE_CACHE[name] = d.image_desc || "";
-      return PERSONA_CACHE[name];
+            return PERSONA_CACHE[name];
     }
     let LLM_SERVERS = [];
     let LLM_MODELS = [];
@@ -330,7 +373,6 @@
     const descEl = document.getElementById("personaDesc");
     const enhanceBtn = document.getElementById("enhanceBtn");
     const undoBtn = document.getElementById("undoBtn");
-    const saveBtn = document.getElementById("saveBtn");
     const clearBtn = document.getElementById("clearBtn");
     const statusEl = document.getElementById("status");
     const serverSel = document.getElementById("serverSelect");
@@ -338,8 +380,7 @@
     const modelFilterEl = document.getElementById("modelFilter");
     const modelFilterCount = document.getElementById("modelFilterCount");
     const historyList = document.getElementById("historyList");
-
-    document.querySelectorAll(".copyBtn[data-copy]").forEach(b => {
+                            document.querySelectorAll(".copyBtn[data-copy]").forEach(b => {
       const origLabel = b.innerHTML;
       b.onclick = async () => {
         const el = document.getElementById(b.dataset.copy);
@@ -537,27 +578,33 @@
       try {
         let tplText = "You are a helpful assistant. Fill in the persona details based on the description provided. Output only the finished persona text.";
         if (tplSel.value) { try { tplText = (await fetchTemplateText(tplSel.value)) || tplText; } catch (e) {} }
-        const prompt = "You are a persona-description enhancer. Take the following persona description and improve it: make it vivid, consistent, and ready to use as a system prompt for a chatbot persona. " + (filter ? "Also incorporate this focus/filter: " + filter + ". " : "") + "Output ONLY the enhanced description, no extra commentary.\n\n---\n\n" + desc;
+        const prompt = "You are a persona-description enhancer. Take the following persona description and improve it: make it vivid, consistent, and ready to use as a system prompt for a chatbot persona. " + (filter ? "Also incorporate this focus/filter: " + filter + ". " : "") + "Follow the output format the template describes exactly (=== ROLE ===, === FILENAME ===, === IMAGE PROMPT ===, === SUMMARY ===). The SUMMARY section must be one compact paragraph of about 50 words, usable as a GitHub gist description.\n\n---\n\n" + desc;
         const res = await fetch("/api/create_role_stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ template_text: tplText, general_description: prompt, server_url: llm.server, model: llm.model, image_look: document.getElementById("imageLook").value }) });
         if (!res.ok || !res.body) { let msg = "HTTP " + res.status; try { msg = (await res.json()).error || msg; } catch (e) {} throw new Error(msg); }
-        const reader = res.body.getReader(); const decoder = new TextDecoder(); let buf = ""; let enhanced = ""; let imgDesc = "";
-        while (true) { const { done, value } = await reader.read(); if (done) break; buf += decoder.decode(value, { stream: true }); let idx; while ((idx = buf.indexOf("\n\n")) >= 0) { const raw = buf.slice(0, idx).trim(); buf = buf.slice(idx + 2); if (raw.startsWith("data:")) { try { const ev = JSON.parse(raw.slice(5).trim()); if (ev.step === "role" && ev.status === "done") enhanced = ev.role || ""; if (ev.step === "image" && ev.status === "done") imgDesc = ev.image_description || ""; } catch (e) {} } } }
+        const reader = res.body.getReader(); const decoder = new TextDecoder(); let buf = ""; let enhanced = ""; let imgDesc = ""; let summary = "";
+        while (true) { const { done, value } = await reader.read(); if (done) break; buf += decoder.decode(value, { stream: true }); let idx; while ((idx = buf.indexOf("\n\n")) >= 0) { const raw = buf.slice(0, idx).trim(); buf = buf.slice(idx + 2); if (raw.startsWith("data:")) { try { const ev = JSON.parse(raw.slice(5).trim()); if (ev.step === "role" && ev.status === "done") enhanced = ev.role || ""; if (ev.step === "image" && ev.status === "done") imgDesc = ev.image_description || ""; if (ev.step === "summary" && ev.status === "done") summary = ev.summary || ""; } catch (e) {} } } }
         if (!enhanced) throw new Error("No enhanced output received.");
-        descEl.value = enhanced; pushHistory(enhanced);
+        descEl.value = enhanced; descEl._lastEnhanced = true; pushHistory(enhanced);
+        const sumEl = document.getElementById("personaSummary");
+        let autoSummary = (summary || "").trim();
+        if (/^You are a persona-description enhancer/i.test(autoSummary)) autoSummary = "";
+        if (!autoSummary) autoSummary = enhanced.split(/\s+/).filter(Boolean).slice(0, 50).join(" ");
+        autoSummary = autoSummary.split(/\s+/).filter(Boolean).slice(0, 50).join(" ");
+        if (sumEl && autoSummary) sumEl.value = autoSummary;
         const imgEl = document.getElementById("personaImageDesc");
         if (imgDesc && imgEl && !imgEl.value) imgEl.value = imgDesc;
-        setStatus("Description enhanced with AI.", false);
+        setStatus("Description enhanced with AI — 50-word summary generated.", false);
       } catch (e) { setStatus("Enhance failed: " + e.message, true); } finally { enhanceBtn.disabled = false; }
     };
 
-    undoBtn.onclick = undo; undoBtn.disabled = true;
-
-    saveBtn.onclick = async () => {
+    async function savePersona(modality) {
       const name = nameEl.value.trim(); const desc = descEl.value.trim();
       const imgEl = document.getElementById("personaImageDesc");
       const imgDesc = imgEl ? imgEl.value.trim() : "";
-      if (!name) { setStatus("Enter a name first.", true); return; }
+            if (!name) { setStatus("Enter a name first.", true); return; }
       if (!desc) { setStatus("Enter a description first.", true); return; }
+      const sumEl = document.getElementById("personaSummary");
+      const summary = sumEl ? sumEl.value.trim() : "";
 
       let imageJpegBase64 = "";
       if (currentImageBlob) {
@@ -579,18 +626,30 @@
         });
       }
 
-      saveBtn.disabled = true; setStatus("Saving persona \"" + name + "\"...");
+      const save_to_gist = (modality === "gist" || modality === "both");
+      const payload = { name: name, text: desc, image_desc: imgDesc, summary_50w: summary, save_to_gist: save_to_gist, generate_summary: !!descEl._lastEnhanced };
+      if (imageJpegBase64) payload.image_jpeg = imageJpegBase64;
+
+      setStatus("Saving persona \"" + name + "\" (" + (save_to_gist ? "local + online" : "local") + ")...");
       try {
-        const payload = { name: name, text: desc, image_desc: imgDesc };
-        if (imageJpegBase64) payload.image_jpeg = imageJpegBase64;
         const res = await fetch("/api/personas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         if (!res.ok) { let msg = "HTTP " + res.status; try { msg = (await res.json()).error || msg; } catch (e) {} throw new Error(msg); }
+        const data = await res.json();
         PERSONA_CACHE[name] = desc; PERSONA_IMAGE_CACHE[name] = imgDesc;
         try { localStorage.setItem("personaMakerName", name); } catch (e) {}
-        await loadPersonas(); personaSel.value = name; pushHistory(desc); setStatus("Persona \"" + name + "\" saved locally to chats/personas/.", false);
-      } catch (e) { setStatus("Save failed: " + e.message, true); } finally { saveBtn.disabled = false; }
-    };
+        await loadPersonas(); personaSel.value = data.name || name; pushHistory(desc);
+        if (sumEl && !sumEl.value && data.summary_50w) sumEl.value = data.summary_50w;
+        const gistNote = data.gist_url ? " Published online: " + data.gist_url : (save_to_gist ? " (gist skipped — no GitHub token)" : "");
+        setStatus("Persona \"" + name + "\" saved to chats/personas/." + gistNote, false);
+      } catch (e) { setStatus("Save failed: " + e.message, true); }
+    }
 
+    // Save Modality Buttons
+    document.getElementById("saveLocalBtn").onclick = () => savePersona("local");
+    document.getElementById("saveGistBtn").onclick = () => savePersona("gist");
+    document.getElementById("saveBothBtn").onclick = () => savePersona("both");
+
+    undoBtn.onclick = undo; undoBtn.disabled = true;
     clearBtn.onclick = () => {
       personaSel.value = "";
       nameEl.value = "";

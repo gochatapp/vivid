@@ -46,6 +46,7 @@ async def run():
         body = await resp.text()
 
         check("references /static/setup.js", "/static/setup.js" in body)
+        check("has the ImgBB key field", 'id="imgbb_api_key"' in body)
 
         # Role Maker design tokens now drive the page.
         check("gradient primary button", "from-indigo-600" in body)

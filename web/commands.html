@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -81,8 +81,8 @@
         <div class="cmd-item"><div class="cmd-trigger">.role <span class="alias">/ .r</span></div><div class="cmd-desc">List roles; <code class="text-indigo-300">.role N</code> switches role</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.role i <span class="alias">/ .role image / .r i / .r image</span></div><div class="cmd-desc">List all roles with their images</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.reload</div><div class="cmd-desc">Reload the current role</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.image</div><div class="cmd-desc">Show the current role's image</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.rs [N] <span class="alias">/ .rolesummary [N]</span></div><div class="cmd-desc">Summarize the current role (optional prompt N)</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.image</div><div class="cmd-desc">Show role and persona images (chat) or the story image and character images (story)</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.summary r [N] <span class="alias">/ .summary role [N] / .rs [N] / .rolesummary [N]</span></div><div class="cmd-desc">Summarize the current role (optional prompt N)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.roles</div><div class="cmd-desc">List all available roles (chat mode only)</div></div>
       </div>
     </section>
@@ -93,6 +93,7 @@
         <div class="cmd-item"><div class="cmd-trigger">.persona <span class="alias">/ .per</span></div><div class="cmd-desc">List personas; <code class="text-indigo-300">.persona N</code> switches persona</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.persona i <span class="alias">/ .persona image</span></div><div class="cmd-desc">List all personas with their images</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.persona clear</div><div class="cmd-desc">Clear the current persona</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.summary per [N] <span class="alias">/ .summary persona [N]</span></div><div class="cmd-desc">Summarize the active user persona (optional prompt N)</div></div>
       </div>
     </section>
 
@@ -103,7 +104,7 @@
         <div class="cmd-item"><div class="cmd-trigger">.model <span class="alias">/ .m</span></div><div class="cmd-desc">List models; <code class="text-indigo-300">.model N</code> switches model</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.mf [NAME|n|next|prev] <span class="alias">/ .modelsfiltered</span></div><div class="cmd-desc">Filter/select models on any provider</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.think</div><div class="cmd-desc">Toggle think mode</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.llmctx [Nk] <span class="alias">/ .mc / .mcontext</span></div><div class="cmd-desc">Show/set the context size, e.g. <code class="text-indigo-300">8k</code></div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.context [Nk] <span class="alias">/ .c</span></div><div class="cmd-desc">Show/set the model context size, e.g. <code class="text-indigo-300">8k</code></div></div>
       </div>
     </section>
 
@@ -111,7 +112,6 @@
       <h2><i class="fa-solid fa-book-bookmark"></i> Stories</h2>
       <div class="cmd-list">
         <div class="cmd-item"><div class="cmd-trigger">.story select</div><div class="cmd-desc">List stories; <code class="text-indigo-300">.story select NAME|N</code> activates one</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.story save NAME <span class="alias">/ .store save NAME</span></div><div class="cmd-desc">Save assistant story text</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.stories <span class="alias">/ .st</span></div><div class="cmd-desc">List stories (story mode only); <code class="text-indigo-300">.st [N]</code> selects a story</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.stories image <span class="alias">/ .stories i</span></div><div class="cmd-desc">Show story thumbnails</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.char</div><div class="cmd-desc">List characters; <code class="text-indigo-300">.char [N|NAME] [on|off]</code> toggles one</div></div>
@@ -127,18 +127,15 @@
     <section class="cmd-section">
       <h2><i class="fa-solid fa-comments"></i> Chats &amp; History</h2>
       <div class="cmd-list">
-        <div class="cmd-item"><div class="cmd-trigger">.chat <span class="alias">/ .chats / .c</span></div><div class="cmd-desc">List saved chats</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.chat save NAME <span class="alias">/ .chat load NAME</span></div><div class="cmd-desc">Save or load a chat</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.clear</div><div class="cmd-desc">Clear conversation memory; backs up the chat or story first</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.clean <span class="alias">/ .cl</span></div><div class="cmd-desc">Clear memory, back it up, and remove the chat messages</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.mode [chat|story] <span class="alias">/ .mo</span></div><div class="cmd-desc">Show or change the mode</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.recap [N]</div><div class="cmd-desc">Summarize the last 50 messages, with optional prompt N</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.recap [N] <span class="alias">/ .summary chat [N]</span></div><div class="cmd-desc">Summarize the last 50 messages, with optional prompt N</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.ask QUESTION</div><div class="cmd-desc">Ask about conversation history</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.last [N]</div><div class="cmd-desc">Show recent messages (3 by default)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.length [N] <span class="alias">/ .len [N] / .l [N]</span></div><div class="cmd-desc">Set the target response length (~N words); <code class="text-indigo-300">.length clear</code> resets</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.del</div><div class="cmd-desc">Delete the last exchange</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.resend</div><div class="cmd-desc">Retry the last user message</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.context [NUMBER]</div><div class="cmd-desc">Show/set the history context limit</div></div>
       </div>
     </section>
 
@@ -167,7 +164,7 @@
       <div class="cmd-list">
         <div class="cmd-item">
           <div class="cmd-synonyms">
-            <code>h</code>=help, <code>r</code>=role, <code>per</code>=persona, <code>p</code>=provider, <code>m</code>=model, <code>mf</code>=modelsfiltered, <code>mc</code> / <code>mcontext</code>=llmctx, <code>store</code>=story, <code>st</code>=stories, <code>el</code>=element, <code>c</code> / <code>chats</code>=chat, <code>cl</code>=clean, <code>mo</code>=mode, <code>s</code>=status, <code>v</code>=verbose, <code>len</code> / <code>l</code>=length, <code>lz</code>=lazy, <code>narrator</code>=nar
+            <code>h</code>=help, <code>r</code>=role, <code>per</code>=persona, <code>p</code>=provider, <code>m</code>=model, <code>mf</code>=modelsfiltered, <code>c</code>=context, <code>store</code>=story, <code>st</code>=stories, <code>el</code>=element, <code>cl</code>=clean, <code>mo</code>=mode, <code>s</code>=status, <code>v</code>=verbose, <code>len</code> / <code>l</code>=length, <code>lz</code>=lazy, <code>narrator</code>=nar
           </div>
         </div>
       </div>

@@ -4,6 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Story Creator — Character.XI</title>
+  <!-- FontAwesome for icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
   <style>
     :root{--fs:16px;--bg:#0f1115;--panel:#171a21;--panel2:#1e222c;--line:#262b38;--txt:#e8ebf1;--mut:#98a2b8;--acc:#6c5cff;--acc2:#8b7fff;--ok:#2fbf71;--err:#ff5c7a;--rad:16px}
     *{box-sizing:border-box;margin:0;padding:0}
@@ -65,6 +67,25 @@
     .gistRow{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
     .gistRow>div{flex:1;min-width:240px}
     .gistLink{display:block;margin-top:12px;font-size:.85em;word-break:break-all}
+
+    /* Collapsible LLM Configuration card (mirrors role_maker.html) */
+    .llmCard{background:var(--panel2);border:1px solid var(--line);border-radius:var(--rad);margin-bottom:18px}
+    .llmCard>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:14px 16px;cursor:pointer;font-weight:700;font-size:.9em;letter-spacing:.02em;color:var(--acc2);user-select:none}
+    .llmCard>summary::-webkit-details-marker{display:none}
+    .llmCard>summary .llmChevron{margin-left:auto;color:var(--mut);transition:transform .2s ease}
+    .llmCard[open]>summary .llmChevron{transform:rotate(180deg)}
+    .llmCardBody{padding:0 16px 16px;display:flex;flex-direction:column;gap:12px}
+    .llmGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .llmGrid>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+    .llmGrid label{font-size:.75em;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;margin:0}
+    .llmCard select,.llmCard input[type=text]{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 11px;outline:none}
+    .llmCard select:focus,.llmCard input[type=text]:focus{border-color:var(--acc)}
+    .llmFilterRow{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+    .llmFilterRow label{font-size:.78em;font-weight:600;color:var(--mut);white-space:nowrap}
+    .llmFilterRow input{flex:1;min-width:0}
+    .llmFilterCount{font-size:.75em;color:var(--mut);white-space:nowrap}
+    .llmHint{font-size:.78em;color:var(--mut)}
+    @media (max-width:640px){.llmGrid{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -81,6 +102,32 @@
       Anyone who installs the gist gets the story, its characters, its elements and its images.
     </p>
 
+    <!-- LLM Configuration (mirrors role_maker.html; drives AI Enhance) -->
+    <details class="llmCard">
+      <summary>
+        <i class="fa-solid fa-server"></i> LLM Configuration
+        <i class="fa-solid fa-chevron-down llmChevron" aria-hidden="true"></i>
+      </summary>
+      <div class="llmCardBody">
+        <div class="llmGrid">
+          <div>
+            <label for="scLlmServer">LLM Server</label>
+            <select id="scLlmServer"><option value="">Loading servers...</option></select>
+          </div>
+          <div>
+            <label for="scLlmModel">Model</label>
+            <select id="scLlmModel"><option value="">Loading models...</option></select>
+          </div>
+        </div>
+        <div class="llmFilterRow">
+          <label for="scLlmModelFilter">Model filter</label>
+          <input type="text" id="scLlmModelFilter" placeholder="e.g. free">
+          <span id="scLlmFilterCount" class="llmFilterCount">all models</span>
+        </div>
+        <p class="llmHint" id="scLlmServerHint">Uncensored llama.cpp boxes are slow; Ollama cloud is faster but may refuse NSFW.</p>
+      </div>
+    </details>
+
     <!-- Section 1: Story Setup -->
     <div class="section">
       <div class="sectionHead">
@@ -95,12 +142,13 @@
 
       <label for="storyDesc">Story Description</label>
       <textarea id="storyDesc" placeholder="Describe the story premise, setting, tone..."></textarea>
+      <p class="helpText">Published into the gist description (shown under the gist title) and kept in the story tag file.</p>
 
       <div class="btnRow">
         <button class="btn btnEnhance" id="enhanceStoryBtn" type="button">AI Enhance</button>
         <button class="btn ghost sm" id="undoEnhanceBtn" type="button">Undo</button>
       </div>
-      <p class="helpText">AI Enhance runs on your configured provider and model (Setup page).</p>
+      <p class="helpText">AI Enhance uses the LLM Server and Model chosen in the LLM Configuration card above.</p>
 
       <div class="imageArea">
         <div class="imagePreviewWrap">
@@ -252,7 +300,7 @@
   </div>
 </section>
 
-<script src="/static/story_creator.js?v=1"></script>
+<script src="/static/story_creator.js?v=2"></script>
 
 </body>
 </html>

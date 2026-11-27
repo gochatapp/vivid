@@ -185,6 +185,32 @@
           </div>
         </div>
 
+        <!-- Opening Scene Card -->
+        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-2">
+            <i class="fa-solid fa-film"></i> Opening Scene & AI Tools
+          </h2>
+
+          <!-- Opening Scene Textarea -->
+          <div class="outRow flex flex-col gap-1.5">
+            <label for="openingScene" class="text-xs font-semibold text-slate-300">Opening Scene</label>
+            <textarea id="openingScene" placeholder="Describe the opening scene where the user first encounters the role... (setting, atmosphere, first words, situation)" class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[150px] font-mono"></textarea>
+          </div>
+
+          <!-- Primary Actions Toolbar (acts on the opening scene above) -->
+          <div class="btnRow flex flex-wrap gap-2.5">
+            <button id="enhanceOpeningBtn" type="button" class="flex-1 min-w-[130px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-bold text-sm shadow-lg shadow-amber-500/10 transition flex items-center justify-center gap-2 disabled:opacity-50">
+              <i class="fa-solid fa-wand-magic-sparkles"></i> AI Enhance
+            </button>
+            <button id="undoOpeningBtn" type="button" class="py-2.5 px-4 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 font-medium text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-40">
+              <i class="fa-solid fa-rotate-left"></i> Undo
+            </button>
+            <button id="clearOpeningBtn" type="button" class="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-xs transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-trash-can"></i> Clear
+            </button>
+          </div>
+        </div>
+
         <!-- Process & Publish Card. The id stays "imagePromptToolsSection"
              because Process smooth-scrolls to it after starting the run. -->
         <div id="imagePromptToolsSection" class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
@@ -194,18 +220,19 @@
 
           <!-- Action Buttons Bar -->
           <div class="flex flex-wrap items-center gap-2.5 pt-2">
-            <button id="processBtn" type="button" class="py-2.5 px-6 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white font-bold text-sm shadow-lg shadow-indigo-500/10 transition flex items-center gap-2">
+            <button id="processBtn" type="button" class="min-h-[42px] py-2.5 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white text-xs font-semibold shadow-lg shadow-indigo-500/10 transition flex items-center justify-center gap-1.5">
               <i class="fa-solid fa-wand-magic-sparkles"></i> Process
             </button>
-            <button id="resetBtn" type="button" class="py-2.5 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition flex items-center gap-1.5">
+            <button id="resetBtn" type="button" class="min-h-[42px] py-2.5 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition flex items-center justify-center gap-1.5">
               <i class="fa-solid fa-rotate-right"></i> Reset
             </button>
-            <button id="publishLocalBtn" type="button" disabled title="Run Process first: there are no role details to publish." class="imgBtn primary py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-1.5">
+            <button id="publishLocalBtn" type="button" disabled title="Run Process first: there are no role details to publish." class="imgBtn primary min-h-[42px] py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
               <i class="fa-solid fa-hard-drive"></i> Publish Local
             </button>
-            <button id="publishBtn" type="button" disabled title="Run Process first before publishing." class="imgBtn primary py-2.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center gap-1.5">
+            <button id="publishBtn" type="button" disabled title="Run Process first before publishing." class="imgBtn primary min-h-[42px] py-2.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
               <i class="fa-solid fa-cloud-arrow-up"></i> Publish to Online Library
             </button>
+
             <fieldset class="inline-flex items-center gap-2 border border-slate-700/50 rounded-lg p-1.5">
               <legend class="text-[10px] uppercase tracking-wider text-slate-500 px-1">Thumbnail host</legend>
               <label class="inline-flex items-center gap-1.5 cursor-pointer">
@@ -218,6 +245,11 @@
               </label>
             </fieldset>
             <span id="publishHint" class="hint text-[11px] text-slate-500" style="display:none;margin-left:4px">Add a GitHub classic PAT in <a href="/setup">Setup</a> to publish to the Online Library.</span>
+          </div>
+          <div class="space-y-1.5">
+            <label for="roleSummary" class="text-xs font-semibold text-slate-300">50-word Summary (for gist description)</label>
+            <textarea id="roleSummary" placeholder="Enter a 50-word summary (optional - Process fills it from the role)" class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[160px] font-mono"></textarea>
+            <p class="hint text-[10px] text-slate-500">Process fills this with the first 50 words of the generated summary — type your own to override. It is used as the gist description and saved with Publish Local.</p>
           </div>
           <div class="hint text-[11px] text-slate-500">The gist includes the role and <code>image_prompt.md</code>. Thumbnail upload is optional; when enabled, <code>thumb.md</code> is created with the image.</div>
 
@@ -248,7 +280,7 @@
           <div class="outRow flex flex-col gap-1.5">
             <label for="imagePromptOut" class="text-xs font-semibold text-slate-300">Perchance Image Description</label>
             <textarea id="imagePromptOut" readonly rows="3" placeholder="Image prompt appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono leading-relaxed"></textarea>
-            <div class="hint text-[11px] text-slate-500 px-1">Generated prompts are framed from the hips up, with the mouth and expression matched to the character's personality.</div>
+            <div class="hint text-[11px] text-slate-500 px-1">Generated prompts are framed from the hips up, with an attractive, smiling face and the mouth and expression matched to the character's personality.</div>
           </div>
 
           <!-- Image Tools Bar -->
@@ -376,6 +408,12 @@
     const modelSel = document.getElementById("modelSelect");
     const modelFilterEl = document.getElementById("modelFilter");
     const modelFilterCount = document.getElementById("modelFilterCount");
+    const openingSceneEl = document.getElementById("openingScene");
+    const enhanceOpeningBtn = document.getElementById("enhanceOpeningBtn");
+    const undoOpeningBtn = document.getElementById("undoOpeningBtn");
+    const clearOpeningBtn = document.getElementById("clearOpeningBtn");
+    let openingHistory = [];
+    let openingHistoryPos = -1;
     let clearPublishStatus = () => {};
     let refreshPublishButton = () => {};
     // Same trick for "Publish Local": that button never waits for a PAT, so its
@@ -666,6 +704,70 @@
       delete el.dataset.touched;
     }
 
+    // The 50-word summary box follows the same "touched" rule as the local role
+    // name: Process fills it, a hand-typed value wins. capWords() is what keeps
+    // the auto-filled text inside the "50-word" promise the label makes.
+    function capWords(text, limit) {
+      return (text || "").split(/\s+/).filter(Boolean).slice(0, limit || 50).join(" ");
+    }
+
+    function resetRoleSummary() {
+      const el = document.getElementById("roleSummary");
+      if (!el) return;
+      el.value = "";
+      delete el.dataset.touched;
+    }
+
+    /* ---- Opening Scene AI Enhance ---- */
+    function pushOpeningHistory(text) {
+      if (!text) return;
+      if (openingHistoryPos >= 0 && openingHistory[openingHistoryPos] === text) return;
+      openingHistory = openingHistory.slice(0, openingHistoryPos + 1);
+      openingHistory.push(text);
+      openingHistoryPos = openingHistory.length - 1;
+      undoOpeningBtn.disabled = openingHistoryPos <= 0;
+    }
+
+    enhanceOpeningBtn.onclick = async () => {
+      const scene = openingSceneEl.value.trim();
+      const filter = (modelFilterEl && modelFilterEl.value || "").trim();
+      const llm = llmChoice();
+      if (!scene) { setStatus("Enter an opening scene first.", true); return; }
+      if (!llm.server || !llm.model) { setStatus("Pick an LLM server and model first.", true); return; }
+      enhanceOpeningBtn.disabled = true;
+      setStatus("Enhancing opening scene with AI (" + llmLabel() + ")...");
+      try {
+        const prompt = "You are an opening scene enhancer for roleplay. Take the following rough scene idea and flesh it out into a vivid, immersive opening scene between the USER and the PERSONA. Fix spelling/grammar, organize ideas logically, expand sensory details (sights, sounds, smells, atmosphere), establish the setting clearly, and write the persona's first words/actions naturally. Keep it to 2-4 paragraphs max. Write in second person addressing the user as 'you'.\n\n---\n\n" + scene + (filter ? "\n\nFocus/Filter: " + filter : "");
+        const res = await fetch("/api/create_role_stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ template_text: "Output only the enhanced opening scene text.", general_description: prompt, server_url: llm.server, model: llm.model, image_look: "", output_mode: "opening_scene" }) });
+        if (!res.ok || !res.body) { let msg = "HTTP " + res.status; try { msg = (await res.json()).error || msg; } catch (e) {} throw new Error(msg); }
+        const reader = res.body.getReader(); const decoder = new TextDecoder(); let buf = ""; let enhanced = "";
+        while (true) { const { done, value } = await reader.read(); if (done) break; buf += decoder.decode(value, { stream: true }); let idx; while ((idx = buf.indexOf("\n\n")) >= 0) { const raw = buf.slice(0, idx).trim(); buf = buf.slice(idx + 2); if (raw.startsWith("data:")) { try { const ev = JSON.parse(raw.slice(5).trim()); if (ev.step === "role" && ev.status === "done") enhanced = ev.role || ""; } catch (e) {} } } }
+        if (!enhanced) throw new Error("No enhanced output received.");
+        pushOpeningHistory(scene);
+        openingSceneEl.value = enhanced;
+        pushOpeningHistory(enhanced);
+        setStatus("Opening scene enhanced with AI.", false);
+      } catch (e) { setStatus("AI enhance failed: " + e.message, true); }
+      finally { enhanceOpeningBtn.disabled = false; }
+    };
+
+    undoOpeningBtn.onclick = () => {
+      if (openingHistoryPos > 0) {
+        openingHistoryPos--;
+        openingSceneEl.value = openingHistory[openingHistoryPos];
+        undoOpeningBtn.disabled = openingHistoryPos <= 0;
+        setStatus("Opening scene undo.", false);
+      }
+    };
+
+    clearOpeningBtn.onclick = () => {
+      openingSceneEl.value = "";
+      openingHistory = [];
+      openingHistoryPos = -1;
+      undoOpeningBtn.disabled = true;
+      setStatus("Opening scene cleared.", false);
+    };
+
     document.querySelectorAll(".copyBtn").forEach(b => {
       const origLabel = b.textContent;
       b.onclick = async () => {
@@ -685,6 +787,15 @@
       };
     });
 
+    // Typing in the summary box marks it as hand-written so Process stops
+    // overwriting it; clearing the box hands it back to the auto-fill.
+    const roleSummaryInput = document.getElementById("roleSummary");
+    if (roleSummaryInput) {
+      roleSummaryInput.addEventListener("input", () => {
+        roleSummaryInput.dataset.touched = (roleSummaryInput.value || "").trim() ? "1" : "";
+      });
+    }
+
     btn.onclick = async () => {
       const name = sel.value;
       const general = descEl.value.trim();
@@ -696,7 +807,11 @@
       const fileEl = document.getElementById("filenameOut");
       const imgEl = document.getElementById("imagePromptOut");
       const summaryEl = document.getElementById("summaryOut");
+      const roleSummaryEl = document.getElementById("roleSummary");
       roleEl.value = ""; fileEl.textContent = ""; imgEl.value = ""; summaryEl.value = "";
+      // A new role means a new summary: drop the previous auto-filled text, but
+      // keep a hand-written one (dataset.touched) just like the local role name.
+      if (roleSummaryEl && roleSummaryEl.dataset.touched !== "1") roleSummaryEl.value = "";
       roleEl.placeholder = "Generating role (" + llmLabel() + ")...";
       refreshPublishButton();
       refreshLocalButton();
@@ -744,6 +859,9 @@
           }
           if (ev.step === "summary" && ev.status === "done") {
             summaryEl.value = ev.summary || "";
+            if (roleSummaryEl && roleSummaryEl.dataset.touched !== "1") {
+              roleSummaryEl.value = capWords(ev.summary || "");
+            }
             setStatus("Done (" + llmLabel() + ").");
           }
         };
@@ -778,6 +896,10 @@
       descEl.value = "";
       descEl.disabled = false;
       descEl.readOnly = false;
+      if (openingSceneEl) openingSceneEl.value = "";
+      openingHistory = [];
+      openingHistoryPos = -1;
+      undoOpeningBtn.disabled = true;
       document.getElementById("roleOut").value = "";
       document.getElementById("imagePromptOut").value = "";
       document.getElementById("summaryOut").value = "";
@@ -786,6 +908,7 @@
       clearPublishStatus();
       clearLocalStatus();
       resetLocalName();
+      resetRoleSummary();
       refreshPublishButton();
       refreshLocalButton();
       setStatus("Cleared — enter a new description.");
@@ -995,6 +1118,19 @@
         };
         reader.onerror = () => reject(new Error("Could not read the resized image."));
         reader.readAsDataURL(blob);
+      });
+    }
+
+    // Turn a failed fetch into the server's own error sentence instead of the
+    // raw JSON body, so "Publish failed: ..." reads like a reason.
+    function responseError(res) {
+      return res.text().then(raw => {
+        const text = (raw || "").trim();
+        try {
+          const parsed = text ? JSON.parse(text) : null;
+          if (parsed && (parsed.error || parsed.message)) return parsed.error || parsed.message;
+        } catch (e) {}
+        return text || ("HTTP " + res.status);
       });
     }
 
@@ -1235,7 +1371,11 @@
         }
         if (roleText !== roleDetailsText() || imagePrompt !== imagePromptText()) return;
         const imageBlob = includeThumbnail ? resizedBlob : null;
-        const description = (document.getElementById("summaryOut").value || "").trim();
+        // The 50-word summary is the intended gist description; the longer
+        // generated summary in #summaryOut is the fallback when it is blank.
+        const summary50El = document.getElementById("roleSummary");
+        const description = ((summary50El && summary50El.value) ||
+          document.getElementById("summaryOut").value || "").trim();
         const filename = publishFilename(description);
         const epoch = publishEpoch;   
 
@@ -1253,10 +1393,15 @@
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ image_base64: await resizedImageBase64(imageBlob) }),
             });
-            if (!imageRes.ok) throw new Error(((await imageRes.text()) || "").trim() || ("HTTP " + imageRes.status));
+            if (!imageRes.ok) throw new Error(await responseError(imageRes));
             const uploaded = await imageRes.json();
-            imageURL = (uploaded && uploaded.link) || "";
+            imageURL = (uploaded && (uploaded.link || uploaded.url)) || "";
             if (!imageURL) throw new Error(hostLabel + " returned no image URL.");
+            // The gist is public, so a relative /static path (or any non-http URL)
+            // would be broken for everyone else.
+            if (!/^https?:\/\//i.test(imageURL)) {
+              throw new Error(hostLabel + " returned a local URL instead of a public one: " + imageURL);
+            }
             if (resizedBlob !== imageBlob) throw new Error("The selected image changed during upload; please publish again.");
             catboxUploadBlob = imageBlob;
             catboxImageURL = imageURL;
@@ -1267,10 +1412,14 @@
             throw new Error("The role, image prompt, or selected image changed during upload; please publish again.");
           }
           setPublishStatus("Creating public gist as " + filename + "…");
+          const openingScene = openingSceneEl ? openingSceneEl.value.trim() : "";
           const files = {
             [filename]: { content: roleText },
             "image_prompt.md": { content: imagePrompt },
           };
+          if (openingScene) {
+            files["opening_scene.txt"] = { content: openingScene };
+          }
           if (imageURL) {
             const size = resizedSize || targetSize();
             const safeImageURL = imageURL.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -1285,7 +1434,7 @@
               files,
             }),
           });
-          if (!res.ok) throw new Error(((await res.text()) || "").trim() || ("HTTP " + res.status));
+          if (!res.ok) throw new Error(await responseError(res));
           const gist = await res.json();
           if (epoch !== publishEpoch) return;   
           publishBtn.textContent = "Published!";
@@ -1383,10 +1532,14 @@
       // role would land without its <name>.jpg / <name>.webp portrait.
       const hasImage = () => !!resizedBlob;
       const postRole = async (name, overwrite) => {
+        const roleText = roleText();
+        const summary = document.getElementById("roleSummary") ? document.getElementById("roleSummary").value.trim() : "";
+        const openingScene = openingSceneEl ? openingSceneEl.value.trim() : "";
+
         const res = await fetch("/api/roles/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, text: roleText(), image_png: await imageBase64(), image_ext: imageExt(), overwrite: !!overwrite }),
+          body: JSON.stringify({ name, text: roleText, image_png: await imageBase64(), image_ext: imageExt(), overwrite: !!overwrite, summary_50w: summary, opening_scene: openingScene })
         });
         const raw = (await res.text()).trim();
         let data = null;

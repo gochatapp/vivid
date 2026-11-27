@@ -25,6 +25,7 @@ from .config import (
     CONFIG_PATH,
     AI_PROVIDERS,
     STORIES_DIR,
+    get_imgbb_api_key,
     providers,
     provider_display_info,
     providers_config,
@@ -35,6 +36,15 @@ from .config import (
 )
 from .bot_instance import BotInstance
 from .providers import create_provider
+
+# Shared Perchance image-prompt instructions (identical for Role Maker and the
+# SpicyChat converter), re-exported here because tests and pages read them from
+# this module.
+from tools.image_prompt_rules import (
+    IMAGE_PROMPT_DETAILS,
+    IMAGE_PROMPT_RULES,
+    image_prompt_fallback,
+)
 
 
 # Path to web static files
@@ -48,17 +58,6 @@ USER_PERSONA_TEMPLATES_DIR = WEB_DIR / "user" / "persona_templates"
 ROLE_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 PERSONA_TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 USER_PERSONA_TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-
-# Composition rules every generated Role Maker image prompt must follow: the
-# character is shown from the hips up, and the mouth/expression (plus pose) has
-# to read as their personality.
-IMAGE_PROMPT_RULES = (
-    "Frame the shot from the hips up (hips/waist to the top of the head); never a "
-    "head-and-shoulders close-up. Make the mouth and facial expression clearly match "
-    "the character's personality (e.g. smirk, pout, soft smile, bitten lip, "
-    "tight-lipped frown) -- personality wins over IMAGE LOOK for the face -- and "
-    "match the pose and body language to that same temperament."
-)
 
 # --- Community store (GitHub Gist) -----------------------------------------
 # The browser at /browse reads the community role/story database published in a
@@ -508,6 +507,7 @@ async def api_config_get(request: Request) -> Response:
         "user_id": CONFIG.get("TELEGRAM_USER_ID", 0),
         "debug": bool(CONFIG.get("DEBUG", False)),
         "gist_github_token": CONFIG.get("GITHUB_TOKEN", "") or "",
+        "imgbb_api_key": get_imgbb_api_key(),
         "bots": bots,
         "providers": editor_providers,
     })
@@ -535,6 +535,9 @@ async def api_config_post(request: Request) -> Response:
 
     if "gist_github_token" in data:
         new_config["GITHUB_TOKEN"] = data.get("gist_github_token") or ""
+
+    if "imgbb_api_key" in data:
+        new_config["IMGBB_API_KEY"] = str(data.get("imgbb_api_key") or "").strip()
 
     if "bots" in data:
         tokens = {}
@@ -729,6 +732,9 @@ async def api_personas(request: Request) -> Response:
             image_desc_file = CHAT_PERSONAS_DIR / f"{safe_name}.image_desc"
             if image_desc_file.exists():
                 out["image_desc"] = image_desc_file.read_text(encoding="utf-8")
+            opening_scene_file = CHAT_PERSONAS_DIR / f"{safe_name}.opening_scene"
+            if opening_scene_file.exists():
+                out["opening_scene"] = opening_scene_file.read_text(encoding="utf-8")
             return web.json_response(out)
 
         # List persona names, skipping image-description sidecars.
@@ -750,6 +756,9 @@ async def api_personas(request: Request) -> Response:
     text = data.get("text", "") or ""
     image_desc = data.get("image_desc", "") or ""
     image_jpeg = data.get("image_jpeg", "") or ""
+    opening_scene = data.get("opening_scene", "") or ""
+    save_to_gist = data.get("save_to_gist", False) or False
+    generate_summary = data.get("generate_summary", False) or False
 
     if not name:
         return web.json_response({"error": "name required"}, status=400)
@@ -757,6 +766,7 @@ async def api_personas(request: Request) -> Response:
     safe_name = _sanitize_install_name(name)
     CHAT_PERSONAS_DIR.mkdir(parents=True, exist_ok=True)
 
+    # Save locally
     (CHAT_PERSONAS_DIR / f"{safe_name}.txt").write_text(text, encoding="utf-8")
 
     # Image description sidecar. Using ".image_desc" (instead of the Go
@@ -766,6 +776,13 @@ async def api_personas(request: Request) -> Response:
         image_desc_file.write_text(image_desc, encoding="utf-8")
     elif image_desc_file.exists():
         image_desc_file.unlink()
+
+    # Opening Scene sidecar
+    opening_scene_file = CHAT_PERSONAS_DIR / f"{safe_name}.opening_scene"
+    if opening_scene.strip():
+        opening_scene_file.write_text(opening_scene, encoding="utf-8")
+    elif opening_scene_file.exists():
+        opening_scene_file.unlink()
 
     # Optional JPEG avatar supplied as base64 (the page strips the data: prefix).
     image_path = CHAT_PERSONAS_DIR / f"{safe_name}.jpg"
@@ -780,7 +797,97 @@ async def api_personas(request: Request) -> Response:
     elif image_path.exists():
         image_path.unlink()
 
-    return web.json_response({"status": "saved", "name": safe_name})
+    # Handle gist saving if requested
+    gist_url = None
+    gist_id = None
+    summary_50w = data.get("summary_50w", "") or ""
+
+    if save_to_gist:
+        # Generate 50-word summary if not provided and AI enhance was just run
+        if not summary_50w and generate_summary:
+            # Use first 50 words of the description as summary
+            words = text.split()
+            summary_50w = " ".join(words[:50])
+
+        # Ensure summary is exactly 50 words or less
+        if summary_50w:
+            words = summary_50w.split()
+            summary_50w = " ".join(words[:50])
+
+        # Create gist with GOCHATAPPPERSONATAG_ prefix
+        gist_filename = f"GOCHATAPPPERSONATAG_{safe_name}.txt"
+        gist_description = summary_50w if summary_50w else "Character persona"
+
+        # Prepare files for gist
+        gist_files = {
+            gist_filename: {"content": text},
+        }
+
+        # Add summary as separate file if we have one
+        if summary_50w:
+            summary_filename = f"GOCHATAPPPERSONATAG_{safe_name}_summary.txt"
+            gist_files[summary_filename] = {"content": summary_50w}
+
+        # Add opening scene as separate file if we have one
+        if opening_scene.strip():
+            opening_scene_filename = "opening_scene.txt"
+            gist_files[opening_scene_filename] = {"content": opening_scene}
+
+        github_token = CONFIG.get("GITHUB_TOKEN", "").strip()
+        if github_token and github_token != "your-github-token":
+            import aiohttp
+
+            gist_data = {
+                "description": gist_description,
+                "public": True,
+                "files": gist_files,
+            }
+
+            url = "https://api.github.com/gists"
+            headers = {
+                "Authorization": f"token {github_token}",
+                "Accept": "application/vnd.github.v3+json",
+                "User-Agent": "vivid-persona-maker",
+            }
+
+            try:
+                async with aiohttp.ClientSession() as session:
+                    async with session.post(
+                        url, json=gist_data, headers=headers,
+                        timeout=aiohttp.ClientTimeout(total=30),
+                    ) as resp:
+                        if resp.status >= 400:
+                            err_text = await resp.text()
+                            return web.json_response(
+                                {"error": f"GitHub API error: {err_text}"},
+                                status=resp.status,
+                            )
+                        result = await resp.json()
+                        gist_url = result.get("html_url", "")
+                        gist_id = result.get("id", "")
+            except Exception as e:
+                # Log but don't fail the local save
+                print(f"Gist save failed: {e}")
+                gist_url = None
+                gist_id = None
+        else:
+            print("No GitHub token configured, skipping gist save")
+            gist_id = None
+    else:
+        gist_id = None
+
+    # If saving to gist, write gist ID into the persona file as metadata
+    if gist_id and save_to_gist:
+        gist_id_file = CHAT_PERSONAS_DIR / f"{safe_name}.gist_id"
+        gist_id_file.write_text(gist_id, encoding="utf-8")
+
+    return web.json_response({
+        "status": "saved",
+        "name": safe_name,
+        "gist_url": gist_url,
+        "gist_id": gist_id,
+        "summary_50w": summary_50w,
+    })
 
 
 def _template_names_from_dir(directory: Path) -> list:
@@ -907,6 +1014,7 @@ async def api_create_role_stream(request: Request) -> Response:
     server_url = data.get("server_url", "")
     model = data.get("model", "")
     image_look = data.get("image_look", "sultry")
+    output_mode = data.get("output_mode", "")
 
     if not template_text or not general_description:
         return web.json_response({"error": "template_text and general_description required"}, status=400)
@@ -925,7 +1033,10 @@ async def api_create_role_stream(request: Request) -> Response:
     if not provider:
         return web.json_response({"error": f"Provider for server '{server_url}' not found"}, status=400)
 
-    prompt = f"""{template_text}
+    if output_mode == "opening_scene":
+        prompt = f"{template_text}\n\n{general_description}"
+    else:
+        prompt = f"""{template_text}
 
 === GENERAL DESCRIPTION ===
 {general_description}
@@ -942,10 +1053,10 @@ Generate a complete character role following the template structure above. Outpu
 <suggested filename without extension, e.g. My_Character>
 
 === IMAGE PROMPT ===
-<detailed image generation prompt for the character. {IMAGE_PROMPT_RULES} Include hair, eyes, body type, clothing, lighting, and art style.>
+<detailed image generation prompt for the character. {IMAGE_PROMPT_RULES} {IMAGE_PROMPT_DETAILS}>
 
 === SUMMARY ===
-<concise 2-3 paragraph summary of the character>
+<one compact paragraph of about 50 words describing the character, usable as a GitHub gist description>
 """
 
     async def generate():
@@ -953,6 +1064,8 @@ Generate a complete character role following the template structure above. Outpu
             yield f"data: {json.dumps({'step': 'role', 'status': 'started'})}\n\n"
             role_text = await provider.chat(model, [{"role": "user", "content": prompt}], {"temperature": 0.8})
             yield f"data: {json.dumps({'step': 'role', 'status': 'done', 'role': role_text})}\n\n"
+            if output_mode == "opening_scene":
+                return
 
             sections = {}
             current_section = None
@@ -974,11 +1087,7 @@ Generate a complete character role following the template structure above. Outpu
                 import re
                 filename = re.sub(r'[^A-Za-z0-9_-]+', '_', general_description[:50]).strip('_')
             if not image_prompt:
-                image_prompt = (
-                    f"Hips-up shot of {general_description}, framed from the hips to "
-                    f"the top of the head, mouth and facial expression matching their "
-                    f"personality, {image_look}, detailed, high quality"
-                )
+                image_prompt = image_prompt_fallback(general_description, image_look)
             if not summary:
                 summary = general_description[:300]
 
@@ -1007,46 +1116,205 @@ Generate a complete character role following the template structure above. Outpu
     return response
 
 
-async def api_imgbb_upload(request: Request) -> Response:
-    """Upload image to local storage (imgbb fallback). Returns a local URL."""
+async def api_spicychat_convert(request: Request) -> Response:
+    """Convert SpicyChat character text to structured role fields."""
     try:
         data = await request.json()
     except Exception as e:
         return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
 
-    image_base64 = data.get("image_base64", "")
+    spicychat_text = data.get("spicychat_text", "")
+    server_url = data.get("server_url", "")
+    model = data.get("model", "")
+    image_look = data.get("image_look", "sultry")
+
+    if not spicychat_text:
+        return web.json_response({"error": "spicychat_text required"}, status=400)
+    if not server_url or not model:
+        return web.json_response({"error": "server_url and model required"}, status=400)
+
+    provider = None
+    for name, prov in providers.items():
+        cfg = None
+        for pc in providers_config:
+            if pc.get("name") == name:
+                cfg = pc
+                break
+        if cfg and cfg.get("url") == server_url:
+            provider = prov
+            break
+
+    if not provider:
+        return web.json_response({"error": f"Provider for server '{server_url}' not found"}, status=400)
+
+    # The Role Name box on the converter page is the canonical name: SpicyChat
+    # copies often keep the previous owner's name in the body after a re-title,
+    # so the box wins over both the page header and anything in the text.
+    from tools.spicychat_converter import SpicyChatConverter, SpicyChatParser, sanitize_name
+
+    request_name = sanitize_name(data.get("role_name") or "")
+
+    class ProviderWrapper:
+        """Wrap the existing provider to match the LLMClient interface."""
+        def __init__(self, provider, model):
+            self.provider = provider
+            self.model = model
+
+        async def chat(self, messages, temperature=0.7, max_tokens=2000):
+            # Convert messages format if needed
+            formatted_messages = []
+            for msg in messages:
+                formatted_messages.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
+            # Use the provider's chat method
+            options = {"temperature": temperature}
+            if max_tokens:
+                options["num_ctx"] = max_tokens
+            return await self.provider.chat(self.model, formatted_messages, options)
+
+    converter = SpicyChatConverter(ProviderWrapper(provider, model))
+
+    try:
+        result = await converter.convert(spicychat_text, name=request_name, image_look=image_look)
+        # The name line is chrome to the section parser, so pull it out
+        # separately when the converter could not resolve one; the page
+        # prefills its Role Name box with the result.
+        role_name = result.role_name or SpicyChatParser().extract_name(spicychat_text)
+        return web.json_response({
+            "role_name": role_name,
+            # Non-empty when the pasted body used a different name and the
+            # converted text was rewritten to the canonical one.
+            "renamed_from": result.renamed_from,
+            # Non-empty when the description invented a surname for a
+            # first-name-only character, so the page can say where it came from.
+            "completed_from": result.completed_from,
+            "opening_scene": result.opening_scene,
+            "role_description": result.role_description,
+            "role_summary_50_words": result.role_summary_50_words,
+            "perchance_image_prompt": result.perchance_image_prompt,
+        })
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    except Exception as e:
+        return web.json_response({"error": f"Conversion failed: {e}"}, status=500)
+
+
+async def api_imgbb_upload(request: Request) -> Response:
+    """Upload a base64 role thumbnail to ImgBB and return its public URL.
+
+    Role Maker's Publish button posts here. The gist it creates is public, so a
+    local ``/static/role_images`` copy would not resolve on any other install —
+    the URL has to be a real ImgBB link.
+    """
+    try:
+        data = await request.json()
+    except Exception as e:
+        return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
+
+    if not isinstance(data, dict):
+        return web.json_response({"error": "JSON body must be an object"}, status=400)
+    image_base64 = str(data.get("image_base64") or "").strip()
     if not image_base64:
         return web.json_response({"error": "image_base64 required"}, status=400)
 
     try:
-        image_data = base64.b64decode(image_base64)
-        filename = f"role_img_{int(time.time() * 1000)}.png"
-        filepath = ROLE_IMAGES_DIR / filename
-        filepath.write_bytes(image_data)
-        return web.json_response({"url": f"/static/role_images/{filename}"})
+        async with aiohttp.ClientSession() as session:
+            url = await _imgbb_upload_base64(
+                session, image_base64, str(data.get("name") or "role")
+            )
     except Exception as e:
-        return web.json_response({"error": str(e)}, status=500)
+        return web.json_response({"error": str(e)}, status=502)
+
+    # ``link`` is the key role_maker.html reads (Catbox's legacy shape); ``url``
+    # is kept so anything written against the old response still works.
+    return web.json_response({"link": url, "url": url, "host": "imgbb"})
 
 
 async def api_catbox_upload(request: Request) -> Response:
-    """Upload image to local storage (catbox fallback). Returns a local URL."""
+    """Upload a base64 role thumbnail to Catbox and return its public URL."""
     try:
         data = await request.json()
     except Exception as e:
         return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
 
-    image_base64 = data.get("image_base64", "")
+    if not isinstance(data, dict):
+        return web.json_response({"error": "JSON body must be an object"}, status=400)
+    image_base64 = str(data.get("image_base64") or "").strip()
     if not image_base64:
         return web.json_response({"error": "image_base64 required"}, status=400)
 
     try:
-        image_data = base64.b64decode(image_base64)
-        filename = f"role_img_{int(time.time() * 1000)}.png"
-        filepath = ROLE_IMAGES_DIR / filename
-        filepath.write_bytes(image_data)
-        return web.json_response({"url": f"/static/role_images/{filename}"})
+        async with aiohttp.ClientSession() as session:
+            url = await _catbox_upload_base64(
+                session, image_base64, str(data.get("name") or "role")
+            )
     except Exception as e:
-        return web.json_response({"error": str(e)}, status=500)
+        return web.json_response({"error": str(e)}, status=502)
+
+    return web.json_response({"link": url, "url": url, "host": "catbox"})
+
+
+async def _catbox_upload_base64(
+    session: aiohttp.ClientSession, image_base64: str, name: str = "role"
+) -> str:
+    """Upload a base64 JPEG to Catbox and return its public URL."""
+    payload = str(image_base64 or "").strip()
+    if payload.startswith("data:") and "," in payload:
+        payload = payload.split(",", 1)[1]
+    if not payload:
+        raise ValueError("No image data to upload.")
+
+    image_data = base64.b64decode(payload, validate=True)
+    safe_name = _sanitize_role_name(name) or "role"
+    form = aiohttp.FormData()
+    form.add_field("reqtype", "fileupload")
+    form.add_field(
+        "fileToUpload",
+        image_data,
+        filename=f"{safe_name}.jpg",
+        content_type="image/jpeg",
+    )
+    async with session.post(
+        "https://catbox.moe/user/api.php",
+        data=form,
+        timeout=aiohttp.ClientTimeout(total=60),
+    ) as resp:
+        url = (await resp.text()).strip()
+        if resp.status >= 400 or not re.fullmatch(r"https?://[^\s]+", url):
+            detail = url or f"HTTP {resp.status}"
+            raise RuntimeError(f"Catbox upload failed: {detail}")
+        return url
+
+
+async def api_role_image_upload(request: Request) -> Response:
+    """Upload a role thumbnail to ImgBB or Catbox and return its public URL."""
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        return web.json_response({"error": f"Invalid JSON: {exc}"}, status=400)
+
+    if not isinstance(payload, dict):
+        return web.json_response({"error": "JSON body must be an object"}, status=400)
+    image_base64 = str(payload.get("image_base64") or "").strip()
+    host = str(payload.get("host") or "").strip().lower()
+    if not image_base64:
+        return web.json_response({"error": "image_base64 required"}, status=400)
+    if host not in ("imgbb", "catbox"):
+        return web.json_response({"error": "host must be imgbb or catbox"}, status=400)
+
+    try:
+        async with aiohttp.ClientSession() as session:
+            if host == "imgbb":
+                url = await _imgbb_upload_base64(
+                    session, image_base64, str(payload.get("name") or "role")
+                )
+            else:
+                url = await _catbox_upload_base64(
+                    session, image_base64, str(payload.get("name") or "role")
+                )
+    except Exception as exc:
+        return web.json_response({"error": str(exc)}, status=502)
+
+    return web.json_response({"url": url, "host": host})
 
 
 async def api_github_gist(request: Request) -> Response:
@@ -1073,7 +1341,10 @@ async def api_github_gist(request: Request) -> Response:
         "files": {}
     }
     for fname, fcontent in files.items():
-        gist_data["files"][fname] = {"content": fcontent}
+        content = fcontent.get("content") if isinstance(fcontent, dict) else fcontent
+        if not isinstance(content, str):
+            return web.json_response({"error": f"Invalid content for gist file: {fname}"}, status=400)
+        gist_data["files"][fname] = {"content": content}
 
     url = "https://api.github.com/gists"
     headers = {
@@ -1114,6 +1385,7 @@ async def api_roles_save(request: Request) -> Response:
     name = data.get("name", "").strip()
     text = data.get("text", "")
     image_png = data.get("image_png", "")
+    opening_scene = data.get("opening_scene", "")
     # Extension for the saved portrait. The Role Maker sends ".webp" for an
     # animated WebP (so its frames survive) and ".jpg" for the resized still;
     # anything unexpected falls back to ".jpg".
@@ -1150,6 +1422,14 @@ async def api_roles_save(request: Request) -> Response:
             files_saved.append(f"chats/roles/{safe_name}{image_ext}")
         except Exception:
             pass
+
+    # Opening Scene sidecar
+    opening_scene_file = CHAT_ROLES_DIR / f"{safe_name}.opening_scene"
+    if opening_scene.strip():
+        opening_scene_file.write_text(opening_scene, encoding="utf-8")
+        files_saved.append(f"chats/roles/{safe_name}.opening_scene")
+    elif opening_scene_file.exists():
+        opening_scene_file.unlink()
 
     return web.json_response({
         "data": {
@@ -1528,7 +1808,7 @@ async def _imgbb_upload_base64(
     session: aiohttp.ClientSession, image_base64: str, name: str = ""
 ) -> str:
     """Upload a base64 (or data-URL) image to ImgBB and return its public URL."""
-    api_key = str(CONFIG.get("IMGBB_API_KEY", "") or "").strip()
+    api_key = get_imgbb_api_key().strip()
     if not api_key:
         raise RuntimeError(
             "ImgBB API key is not configured. Add IMGBB_API_KEY to config.yaml "
@@ -1709,8 +1989,12 @@ async def api_story_save(request: Request) -> Response:
         if image_url:
             files[f"{stem}_thumb.md"] = _story_thumb_markdown(image_url)
 
+    # The gist description is the Story Creator's Story Description so it shows
+    # under the gist title (the field is single-line, so collapse any breaks).
+    # Fall back to the story name when no description was entered.
+    gist_description = " ".join(description.split()) or f"Character.XI story: {name}"
     gist_data = {
-        "description": f"Character.XI story: {name}",
+        "description": gist_description,
         "public": bool(payload.get("public", True)),
         "files": {fname: {"content": content} for fname, content in files.items()},
     }
@@ -2036,6 +2320,11 @@ async def role_maker_page(request: Request) -> Response:
     return await _serve_page("role_maker.html")
 
 
+async def spicychat_converter_page(request: Request) -> Response:
+    """Serve the SpicyChat Converter page."""
+    return await _serve_page("spicychat_converter.html")
+
+
 async def story_creator_page(request: Request) -> Response:
     """Serve the Story Creator page (builds and publishes story gists)."""
     return await _serve_page("story_creator.html")
@@ -2115,8 +2404,13 @@ def create_web_app() -> web.Application:
     app.router.add_post("/api/create_role_stream", api_create_role_stream)
     app.router.add_post("/api/imgbb/upload", api_imgbb_upload)
     app.router.add_post("/api/catbox/upload", api_catbox_upload)
+    app.router.add_post("/api/roles/image_upload", api_role_image_upload)
     app.router.add_post("/api/github/gist", api_github_gist)
     app.router.add_post("/api/roles/save", api_roles_save)
+
+    # SpicyChat Converter API
+    app.router.add_get("/spicychat_converter", spicychat_converter_page, name="spicychat_converter")
+    app.router.add_post("/api/spicychat_convert", api_spicychat_convert)
 
     # Persona Maker API
     app.router.add_get("/api/personas", api_personas)

@@ -291,9 +291,9 @@ async def run():
             check("only the two data URLs were uploaded", uploads["count"] == 2,
                   str(uploads["count"]))
             check("gist is public", published["data"].get("public") is True)
-            check("gist description names the story",
+            check("gist description is the story description",
                   published["data"].get("description")
-                  == "Character.XI story: Crystal Chronicles",
+                  == "A crystal that remembers everything.",
                   published["data"].get("description", ""))
             check("response lists the files",
                   isinstance(result.get("files"), list)

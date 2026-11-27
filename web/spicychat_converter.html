@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SpicyChat Converter - Character.XI</title>
+<!-- Tailwind CSS CDN for modern styling -->
+<script src="https://cdn.tailwindcss.com"></script>
+<!-- FontAwesome for icons -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+<style>
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: #0f172a; }
+  ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
+  details > summary { list-style: none; outline: none; }
+  details > summary::-webkit-details-marker { display: none; }
+  details[open] > summary .fa-chevron-down { transform: rotate(180deg); }
+
+  select, input[type="text"], input[type="number"], textarea {
+    background-color: #0b1017 !important;
+    border: 1px solid #1e293b !important;
+    color: #f1f5f9 !important;
+    transition: all 0.2s ease;
+  }
+  select:focus, input[type="text"]:focus, input[type="number"]:focus, textarea:focus {
+    border-color: #6366f1 !important;
+    outline: none !important;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2) !important;
+  }
+
+  #status { font-size: 13px; color: #9aa6bd; min-height: 20px; }
+  #status.err { color: #f87171; }
+  #publishStatus { font-size: 13px; min-height: 18px; }
+  #publishStatus.err { color: #f87171; }
+  #publishStatus a { color: #818cf8; }
+  .copyBtn { transition: all 0.2s ease; }
+  .copyBtn:hover { background: #334155 !important; }
+</style>
+</head>
+<body class="bg-[#0b0f17] text-slate-200 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
+
+  <header class="border-b border-slate-800/80 bg-[#0f172a]/80 backdrop-blur sticky top-0 z-50">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-blue-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <i class="fa-solid fa-file-import font-bold text-white text-lg"></i>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-white leading-tight">SpicyChat Converter</h1>
+          <p class="text-xs text-slate-400">Transform SpicyChat exports into structured role cards</p>
+        </div>
+      </div>
+      <a href="index.html" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-lg transition-all">
+        <i class="fa-solid fa-arrow-left"></i> Home
+      </a>
+    </div>
+  </header>
+
+  <main id="creator" class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full">
+    <div class="topNav hidden"><a href="index.html">&larr; Home</a></div>
+    <div class="grid grid-cols-1 gap-6 items-start">
+      <div class="space-y-5">
+        <!-- LLM Configuration Card (Collapsible, top of the page) -->
+        <details class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+          <summary class="text-xs font-bold uppercase tracking-wider text-blue-400 flex items-center gap-2 cursor-pointer select-none">
+            <i class="fa-solid fa-server"></i> 1. LLM Configuration (Optional)
+            <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+          </summary>
+          <div class="pt-3 space-y-3" id="llmConfigContent">
+            <div id="llmRow" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div class="outRow flex flex-col gap-1">
+                <label for="serverSelect" class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">LLM Server</label>
+                <select id="serverSelect" class="w-full rounded-lg px-2.5 py-1.5 text-xs"><option value="">Loading servers...</option></select>
+              </div>
+              <div class="outRow flex flex-col gap-1">
+                <label for="modelSelect" class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Model</label>
+                <select id="modelSelect" class="w-full rounded-lg px-2.5 py-1.5 text-xs"><option value="">Loading models...</option></select>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 pt-1 border-t border-slate-800/50">
+              <label for="modelFilter" style="font-size:11px;margin:0;color:#9aa6bd" class="whitespace-nowrap font-medium">Model filter</label>
+              <input id="modelFilter" type="text" placeholder="e.g. free" class="flex-1 rounded-lg px-2.5 py-1 text-xs" />
+              <span id="modelFilterCount" class="text-[11px] text-slate-500 whitespace-nowrap">all models</span>
+            </div>
+            <div class="hint text-[11px] text-slate-500" id="serverHint">Uncensored llama.cpp boxes are slow; Ollama cloud is faster but may refuse NSFW.</div>
+          </div>
+        </details>
+
+        <!-- SpicyChat Input Card -->
+        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-orange-400 flex items-center gap-2">
+            <i class="fa-solid fa-file-import"></i> 2. Paste SpicyChat Data
+          </h2>
+          <div class="outRow flex flex-col gap-1.5">
+            <label for="spicychatInput" class="text-xs font-semibold text-slate-300">SpicyChat Character Text</label>
+            <textarea id="spicychatInput" placeholder="Paste raw SpicyChat character text here (Greeting, Personality, Scenario, Example Dialogues sections)..." class="w-full rounded-xl px-3 py-2.5 text-sm font-mono min-h-[200px] leading-relaxed"></textarea>
+            <div class="hint text-[11px] text-slate-500 mt-1">Supports: Greeting, Personality, Scenario, Example Dialogues. Sections can be missing or out of order. 'SHOW LESS' lines are auto-stripped.</div>
+          </div>
+
+          <div class="border-t border-slate-800/70 pt-4 space-y-3">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-blue-400 flex items-center gap-2">
+              <i class="fa-solid fa-bolt"></i> 3. Process & Generate
+            </h2>
+
+            <div class="flex flex-wrap items-center gap-2.5">
+              <button id="processBtn" type="button" class="min-h-[42px] py-2.5 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white text-xs font-semibold shadow-lg shadow-indigo-500/10 transition flex items-center justify-center gap-1.5">
+                <i class="fa-solid fa-wand-magic-sparkles"></i> Process & Generate
+              </button>
+              <button id="resetBtn" type="button" class="min-h-[42px] py-2.5 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition flex items-center justify-center gap-1.5">
+                <i class="fa-solid fa-rotate-right"></i> Reset
+              </button>
+            </div>
+            <div id="status" class="text-xs font-medium"></div>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-blue-400 flex items-center gap-2">
+          <i class="fa-solid fa-bolt"></i> 4. Process & Publish
+        </h2>
+        <div class="outRow flex flex-col gap-1.5">
+          <label for="roleNameInput" class="text-xs font-semibold text-slate-300">Role Name</label>
+          <input id="roleNameInput" type="text" placeholder="Enter the character's name" class="w-full rounded-xl px-3 py-2 text-sm" />
+          <p class="hint text-[10px] text-slate-500">Auto-filled from your SpicyChat paste after Process — a fitting surname is invented when the paste only gives a first name. Type your own full name to override. Both publish buttons need it.</p>
+          <p id="roleNameNote" class="hint text-[11px] text-amber-400/90" style="display:none"></p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5">
+          <button id="publishProcessBtn" type="button" class="min-h-[42px] py-2.5 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-500 hover:to-blue-500 text-white text-xs font-semibold shadow-lg shadow-indigo-500/10 transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Process
+          </button>
+          <button id="publishResetBtn" type="button" class="min-h-[42px] py-2.5 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-rotate-right"></i> Reset
+          </button>
+          <button id="publishLocalBtn" type="button" disabled class="min-h-[42px] py-2.5 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-800 disabled:text-slate-400 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-hard-drive"></i> Publish Local
+          </button>
+          <button id="publishOnlineBtn" type="button" disabled class="min-h-[42px] py-2.5 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 text-white text-xs font-semibold transition flex items-center justify-center gap-1.5">
+            <i class="fa-solid fa-cloud-arrow-up"></i> Publish to Online Library
+          </button>
+          <fieldset class="inline-flex items-center gap-2 border border-slate-700/50 rounded-lg p-1.5">
+            <legend class="text-[10px] uppercase tracking-wider text-slate-500 px-1">Thumbnail host</legend>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="radio" name="thumbHost" value="imgbb" id="thumbHostImgbb" class="accent-indigo-500" checked />
+              <span class="text-xs text-slate-300">ImgBB</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input type="radio" name="thumbHost" value="catbox" id="thumbHostCatbox" class="accent-indigo-500" />
+              <span class="text-xs text-slate-300">Catbox</span>
+            </label>
+          </fieldset>
+        </div>
+        <div id="publishGateHint" class="hint text-[11px] text-amber-400/90"></div>
+        <div class="hint text-[10px] text-slate-500">The gist description is the Role Summary (50 words) generated below.</div>
+        <div id="publishHint" class="hint text-[11px] text-slate-500">Configure a GitHub token in <a href="/setup" class="text-indigo-400 hover:underline">Setup</a> to publish gists.</div>
+        <div class="hint text-[11px] text-slate-500">Online publishing uploads the 450×450 thumbnail to the selected host and adds it to the gist.</div>
+        <div class="hint text-[10px] text-slate-500">ImgBB requires an IMGBB_API_KEY in server config; Catbox does not need a key.</div>
+        <div id="publishStatus" class="hint text-xs"></div>
+        <div id="publishLocalStatus" class="hint text-xs"></div>
+      </div>
+
+      <div class="space-y-5">
+        <!-- Opening Scene Output Card -->
+        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+          <div class="outRow flex flex-col gap-1.5">
+            <div class="outHead flex items-center justify-between">
+              <label for="openingSceneOut" class="text-xs font-semibold text-slate-300">Opening Scene</label>
+              <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="openingSceneOut" type="button">
+                <i class="fa-regular fa-copy"></i> Copy
+              </button>
+            </div>
+            <textarea id="openingSceneOut" readonly rows="10" placeholder="Opening scene (Greeting + Scenario) appears here..." class="w-full rounded-xl px-3 py-2.5 text-xs font-mono leading-relaxed"></textarea>
+          </div>
+        </div>
+
+        <!-- Role Description Output Card -->
+        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+          <div class="outRow flex flex-col gap-1.5">
+            <div class="outHead flex items-center justify-between">
+              <label for="roleDescriptionOut" class="text-xs font-semibold text-slate-300">Role Description</label>
+              <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="roleDescriptionOut" type="button">
+                <i class="fa-regular fa-copy"></i> Copy
+              </button>
+            </div>
+            <textarea id="roleDescriptionOut" readonly rows="20" placeholder="Role description (400+ words, opening with Name / Age / Gender / Location) appears here..." class="w-full rounded-xl px-3 py-2.5 text-xs font-mono leading-relaxed"></textarea>
+            <div class="hint text-[11px] text-slate-500 px-1">Role descriptions are written as a full character sheet: 400+ words, opening with Name, Age, Gender and Location / Setting — the surname, age, gender and setting are invented whenever your paste leaves them out.</div>
+          </div>
+        </div>
+
+        <!-- Role Summary Output Card -->
+        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+          <div class="outRow flex flex-col gap-1.5">
+            <div class="outHead flex items-center justify-between">
+              <label for="roleSummaryOut" class="text-xs font-semibold text-slate-300">Role Summary (50 words)</label>
+              <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="roleSummaryOut" type="button">
+                <i class="fa-regular fa-copy"></i> Copy
+              </button>
+            </div>
+            <textarea id="roleSummaryOut" readonly rows="3" placeholder="50-word summary appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono"></textarea>
+          </div>
+        </div>
+
+        <!-- Perchance Image Prompt Output Card -->
+        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+          <div class="outRow flex flex-col gap-1.5">
+            <div class="outHead flex items-center justify-between">
+              <label for="imagePromptOut" class="text-xs font-semibold text-slate-300">Perchance Image Prompt</label>
+              <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="imagePromptOut" type="button">
+                <i class="fa-regular fa-copy"></i> Copy
+              </button>
+            </div>
+            <textarea id="imagePromptOut" readonly rows="3" placeholder="Image prompt appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono leading-relaxed"></textarea>
+            <div class="hint text-[11px] text-slate-500 px-1">Generated prompts are framed from the hips up, with an attractive, smiling face and the mouth and expression matched to the character's personality.</div>
+          </div>
+          <div class="space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="pasteRoleImageBtn" type="button" class="py-2 px-3 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 rounded-xl text-xs font-semibold transition flex items-center gap-1">
+                <i class="fa-solid fa-paste"></i> Paste image
+              </button>
+              <button id="uploadRoleImageBtn" type="button" class="py-2 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded-xl text-xs font-medium transition flex items-center gap-1">
+                <i class="fa-solid fa-upload"></i> Upload image
+              </button>
+              <button id="clearRoleImageBtn" type="button" class="py-2 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-red-400 rounded-xl text-xs font-medium transition">
+                Clear image
+              </button>
+              <input id="roleImageFileInput" type="file" accept="image/*" hidden />
+            </div>
+            <div id="roleImageDrop" class="rounded-xl border-2 border-dashed border-slate-700 bg-slate-900/40 p-3 text-center text-xs text-slate-400">
+              Paste an image with Ctrl+V, drag it here, or use Upload image.
+            </div>
+            <div id="roleImagePreviewWrap" class="hidden flex items-start gap-3 rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+              <img id="roleImagePreview" alt="450 by 450 role thumbnail preview" class="h-28 w-28 rounded-lg border border-slate-700 object-cover" />
+              <div id="roleImageMeta" class="text-[11px] text-slate-400 font-mono"></div>
+            </div>
+            <div id="roleImageStatus" class="hint text-xs text-slate-500">A 450×450 thumbnail is required for online publishing. Local saving can be done without one.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    let LLM_SERVERS = [];
+    let LLM_MODELS = [];
+
+    const statusEl = document.getElementById('status');
+    const serverSel = document.getElementById('serverSelect');
+    const modelSel = document.getElementById('modelSelect');
+    const modelFilterEl = document.getElementById('modelFilter');
+    const modelFilterCount = document.getElementById('modelFilterCount');
+    const processBtn = document.getElementById('processBtn');
+    const spicychatInput = document.getElementById('spicychatInput');
+
+    const openingSceneOut = document.getElementById('openingSceneOut');
+    const roleDescriptionOut = document.getElementById('roleDescriptionOut');
+    const roleSummaryOut = document.getElementById('roleSummaryOut');
+    const imagePromptOut = document.getElementById('imagePromptOut');
+    const roleNameInput = document.getElementById('roleNameInput');
+    const roleNameNote = document.getElementById('roleNameNote');
+    const publishOnlineBtn = document.getElementById('publishOnlineBtn');
+    const publishLocalBtn = document.getElementById('publishLocalBtn');
+    const publishProcessBtn = document.getElementById('publishProcessBtn');
+    const publishResetBtn = document.getElementById('publishResetBtn');
+    const publishStatus = document.getElementById('publishStatus');
+    const publishLocalStatus = document.getElementById('publishLocalStatus');
+    const publishHint = document.getElementById('publishHint');
+    const publishGateHint = document.getElementById('publishGateHint');
+    const roleImageFileInput = document.getElementById('roleImageFileInput');
+    const roleImagePreview = document.getElementById('roleImagePreview');
+    const roleImagePreviewWrap = document.getElementById('roleImagePreviewWrap');
+    const roleImageMeta = document.getElementById('roleImageMeta');
+    const roleImageStatus = document.getElementById('roleImageStatus');
+    const roleImageDrop = document.getElementById('roleImageDrop');
+    const thumbHostImgbb = document.getElementById('thumbHostImgbb');
+    const thumbHostCatbox = document.getElementById('thumbHostCatbox');
+    let publishHasToken = false;
+    let publishBusy = false;
+    let publishLocalBusy = false;
+    let publishedPayload = '';
+    let savedLocalPayload = '';
+    let roleImageBlob = null;
+    let roleImagePreviewUrl = '';
+    let roleImageRequest = 0;
+    let roleImageRevision = 0;
+    let uploadedImageBlob = null;
+    let uploadedImageHost = '';
+    let uploadedImageURL = '';
+
+    function setPublishStatus(message, isError) {
+      publishStatus.className = isError ? 'hint err text-xs text-red-400' : 'hint text-xs text-indigo-300';
+      publishStatus.textContent = message;
+    }
+
+    function setLocalStatus(message, isError) {
+      publishLocalStatus.className = isError ? 'hint err text-xs text-red-400' : 'hint text-xs text-indigo-300';
+      publishLocalStatus.textContent = message;
+    }
+
+    function setRoleImageStatus(message, isError) {
+      roleImageStatus.className = isError ? 'hint err text-xs text-red-400' : 'hint text-xs text-slate-500';
+      roleImageStatus.textContent = message;
+    }
+
+    function selectedThumbnailHost() {
+      return thumbHostCatbox.checked ? 'catbox' : 'imgbb';
+    }
+
+    function roleNameSlug() {
+      return roleNameInput.value.trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_-]/g, '')
+        .replace(/[_-]{2,}/g, '_').replace(/^[_-]+|[_-]+$/g, '').slice(0, 80);
+    }
+
+    // A SpicyChat copy can carry a stale name in the body after somebody
+    // re-titled the bot (header "Allie", personality "Mora is ..."). The API
+    // rewrites the converted text to the Role Name value and reports what it
+    // replaced, so the page can say which name won and how to keep the other.
+    function setRoleNameNote(message) {
+      if (!roleNameNote) return;
+      roleNameNote.textContent = message || '';
+      roleNameNote.style.display = message ? '' : 'none';
+    }
+
+    function applyConversionName(data) {
+      const canonical = (data && data.role_name) || '';
+      const renamedFrom = (data && data.renamed_from) || '';
+      const completedFrom = (data && data.completed_from) || '';
+      // Typed names always win over the auto-fill, as in Role Maker.
+      if (canonical && roleNameInput.dataset.touched !== '1') roleNameInput.value = canonical;
+      if (renamedFrom) {
+        const used = canonical || roleNameInput.value.trim();
+        setRoleNameNote('The pasted text called this character "' + renamedFrom + '", so the converted text now uses "' +
+          used + '". Type "' + renamedFrom + '" above and Process again to use that name instead.');
+      } else if (completedFrom && canonical) {
+        setRoleNameNote('The paste only gave the first name "' + completedFrom + '", so a surname was invented for the role name "' +
+          canonical + '". Type your own full name above and Process again to keep that instead.');
+      } else {
+        setRoleNameNote('');
+      }
+    }
+
+    function publishData() {
+      const slug = roleNameSlug();
+      if (!slug) return null;
+      const filename = 'GOCHATAPPROLETAG_' + slug + '.txt';
+      const role = roleDescriptionOut.value.trim();
+      const imagePrompt = imagePromptOut.value.trim();
+      if (!role || !imagePrompt) return null;
+      const files = {
+        [filename]: role,
+        'image_prompt.md': imagePrompt
+      };
+      const openingScene = openingSceneOut.value.trim();
+      if (openingScene) files['opening_scene.txt'] = openingScene;
+      return {
+        filename,
+        payload: {
+          description: roleSummaryOut.value.trim() || 'Character.XI role: ' + filename,
+          public: true,
+          files
+        }
+      };
+    }
+
+    function currentPublishSignature() {
+      const data = publishData();
+      if (!data || !roleImageBlob) return '';
+      return JSON.stringify({
+        payload: data.payload,
+        thumbnail_host: selectedThumbnailHost(),
+        thumbnail_revision: roleImageRevision
+      });
+    }
+
+    // The publish buttons sit away from the image tools, so a grey button on its
+    // own looked broken. Spell out whichever requirement is still missing.
+    function refreshPublishGateHint() {
+      if (!publishGateHint) return;
+      const data = publishData();
+      const missing = !publishHasToken ? 'Online publishing needs a GitHub token — add one in Setup.'
+        : !roleNameSlug() ? 'Enter a Role Name above to enable publishing.'
+        : !data ? 'Run Process to generate the role details and image prompt.'
+        : !roleImageBlob ? 'Paste or upload a 450×450 thumbnail to publish online — Publish Local works without one.'
+        : '';
+      publishGateHint.textContent = missing;
+      publishGateHint.style.display = missing ? '' : 'none';
+    }
+
+    function refreshPublishButton() {
+      const data = publishData();
+      const currentPayload = currentPublishSignature();
+      const unavailable = !publishHasToken || publishBusy || publishLocalBusy || processBtn.disabled || !data || !roleImageBlob || currentPayload === publishedPayload;
+      publishOnlineBtn.disabled = unavailable;
+      publishProcessBtn.disabled = processBtn.disabled;
+      publishResetBtn.disabled = processBtn.disabled || publishBusy || publishLocalBusy;
+      publishOnlineBtn.title = !publishHasToken ? 'Configure a GitHub token in Setup to publish.'
+        : publishBusy ? 'Publishing…'
+        : processBtn.disabled ? 'Wait for processing to finish.'
+        : !roleNameSlug() ? 'Enter a role name first.'
+        : !roleDescriptionOut.value.trim() || !imagePromptOut.value.trim() ? 'Process the SpicyChat data first.'
+        : !roleImageBlob ? 'Paste or upload a 450×450 thumbnail first.'
+        : currentPayload === publishedPayload ? 'This role has already been published.'
+        : '';
+      refreshPublishGateHint();
+    }
+
+    function refreshLocalButton() {
+      const slug = roleNameSlug();
+      const role = roleDescriptionOut.value.trim();
+      const currentPayload = slug && role ? JSON.stringify({
+        name: slug,
+        text: role,
+        opening_scene: openingSceneOut.value.trim(),
+        thumbnail_revision: roleImageRevision
+      }) : '';
+      publishLocalBtn.disabled = publishLocalBusy || publishBusy || processBtn.disabled || !currentPayload || currentPayload === savedLocalPayload;
+      publishLocalBtn.title = publishLocalBusy ? 'Saving…'
+        : processBtn.disabled ? 'Wait for processing to finish.'
+        : !slug ? 'Enter a role name using letters or numbers.'
+        : !role ? 'Process the SpicyChat data first.'
+        : currentPayload === savedLocalPayload ? 'This role is already saved locally.'
+        : '';
+      publishResetBtn.disabled = processBtn.disabled || publishBusy || publishLocalBusy;
+      refreshPublishGateHint();
+    }
+
+    function loadPublishConfig() {
+      fetch('/api/config', { cache: 'no-store' })
+        .then(res => res.ok ? res.json() : {})
+        .then(config => {
+          publishHasToken = !!((config && config.gist_github_token) || '').trim();
+          publishHint.style.display = publishHasToken ? 'none' : '';
+          refreshPublishButton();
+          refreshLocalButton();
+        })
+        .catch(() => {
+          publishHasToken = false;
+          publishHint.style.display = '';
+          refreshPublishButton();
+          refreshLocalButton();
+        });
+    }
+
+    async function setRoleImage(file) {
+      if (!file || !file.type || !file.type.startsWith('image/')) {
+        setRoleImageStatus('Choose an image file.', true);
+        return;
+      }
+
+      const request = ++roleImageRequest;
+      roleImageRevision++;
+      roleImageBlob = null;
+      uploadedImageBlob = null;
+      uploadedImageHost = '';
+      uploadedImageURL = '';
+      if (roleImagePreviewUrl) URL.revokeObjectURL(roleImagePreviewUrl);
+      roleImagePreviewUrl = '';
+      roleImagePreview.removeAttribute('src');
+      roleImagePreviewWrap.classList.add('hidden');
+      roleImageMeta.textContent = '';
+      refreshPublishButton();
+      refreshLocalButton();
+      setRoleImageStatus('Resizing image to 450×450…', false);
+
+      const sourceUrl = URL.createObjectURL(file);
+      try {
+        const image = new Image();
+        await new Promise((resolve, reject) => {
+          image.onload = resolve;
+          image.onerror = () => reject(new Error('Could not read that image.'));
+          image.src = sourceUrl;
+        });
+        if (request !== roleImageRequest) return;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = 450;
+        canvas.height = 450;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('This browser could not resize the image.');
+        context.drawImage(image, 0, 0, 450, 450);
+        const resized = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+        if (!resized) throw new Error('Image resizing failed.');
+        if (request !== roleImageRequest) return;
+
+        roleImageBlob = resized;
+        roleImagePreviewUrl = URL.createObjectURL(resized);
+        roleImagePreview.src = roleImagePreviewUrl;
+        roleImagePreviewWrap.classList.remove('hidden');
+        roleImageMeta.textContent = 'Original ' + image.naturalWidth + '×' + image.naturalHeight +
+          ' → resized 450×450 JPEG (' + (resized.size / 1024).toFixed(1) + ' KB).';
+        setRoleImageStatus('Thumbnail ready. It will be uploaded to ' +
+          (selectedThumbnailHost() === 'catbox' ? 'Catbox' : 'ImgBB') + ' when published.', false);
+      } catch (e) {
+        if (request === roleImageRequest) setRoleImageStatus(e.message, true);
+      } finally {
+        URL.revokeObjectURL(sourceUrl);
+        refreshPublishButton();
+        refreshLocalButton();
+      }
+    }
+
+    function clearRoleImage() {
+      roleImageRequest++;
+      roleImageRevision++;
+      roleImageBlob = null;
+      uploadedImageBlob = null;
+      uploadedImageHost = '';
+      uploadedImageURL = '';
+      if (roleImagePreviewUrl) URL.revokeObjectURL(roleImagePreviewUrl);
+      roleImagePreviewUrl = '';
+      roleImagePreview.removeAttribute('src');
+      roleImagePreviewWrap.classList.add('hidden');
+      roleImageMeta.textContent = '';
+      setRoleImageStatus('A 450×450 thumbnail is required for online publishing. Local saving can be done without one.', false);
+      refreshPublishButton();
+      refreshLocalButton();
+    }
+
+    function roleImageBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const value = String(reader.result || '');
+          const comma = value.indexOf(',');
+          if (comma < 0) reject(new Error('Could not encode the resized image.'));
+          else resolve(value.slice(comma + 1));
+        };
+        reader.onerror = () => reject(new Error('Could not read the resized image.'));
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function uploadRoleThumbnail(blob, host, name) {
+      if (uploadedImageBlob === blob && uploadedImageHost === host && uploadedImageURL) {
+        return uploadedImageURL;
+      }
+      setPublishStatus('Uploading 450×450 thumbnail to ' + (host === 'catbox' ? 'Catbox' : 'ImgBB') + '…', false);
+      const response = await fetch('/api/roles/image_upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ host, name, image_base64: await roleImageBase64(blob) })
+      });
+      let result = {};
+      try { result = await response.json(); } catch (e) {}
+      if (!response.ok) throw new Error(result.error || 'HTTP ' + response.status);
+      if (!result.url) throw new Error('The image host returned no public URL.');
+      uploadedImageBlob = blob;
+      uploadedImageHost = host;
+      uploadedImageURL = result.url;
+      return result.url;
+    }
+
+    function setStatus(msg, isErr) {
+      statusEl.textContent = msg;
+      statusEl.className = isErr ? 'err text-xs text-red-400' : 'text-xs text-indigo-300';
+    }
+
+    function llmChoice() {
+      return { server: (serverSel && serverSel.value) || '', model: (modelSel && modelSel.value) || '' };
+    }
+
+    function llmLabel() {
+      const c = llmChoice();
+      const srv = LLM_SERVERS.find(s => s.url === c.server) || {};
+      return (srv.name || c.server || '?') + ' / ' + (c.model || '?');
+    }
+
+    async function loadServers() {
+      let data = null;
+      try { const res = await fetchJson('/api/servers', 6000); if (res.ok) data = await res.json(); } catch (e) {}
+      LLM_SERVERS = (data && Array.isArray(data.servers) ? data.servers : []).filter(s => s && s.url);
+      const rawModels = data && data.models;
+      LLM_MODELS = Array.isArray(rawModels) ? rawModels : (rawModels ? [rawModels] : []);
+      if (!LLM_SERVERS.length) {
+        LLM_SERVERS = [{ name: 'main-162', url: 'http://192.168.1.162:8080', model: 'supergemma4-26b-uncensored-fast-v2-Q4_K_M' }];
+        LLM_MODELS = [LLM_SERVERS[0].model];
+      }
+      const saved = (() => { try { return JSON.parse(localStorage.getItem('spicychatConverterLlm') || '{}'); } catch (e) { return {}; } })();
+      serverSel.innerHTML = '';
+      LLM_SERVERS.forEach(s => { const o = document.createElement('option'); o.value = s.url; o.textContent = s.name + ' \u2192 ' + s.url; serverSel.appendChild(o); });
+      const prefer = saved.server || (LLM_SERVERS.find(s => /ollama/i.test(s.name)) || {}).url || (data && data.default_server) || LLM_SERVERS[0].url;
+      serverSel.value = prefer;
+      serverSel.onchange = () => { saveLlm(); loadModels(); };
+      await loadModels(saved.model);
+    }
+
+    async function fetchJson(url, ms) {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), ms || 6000);
+      try { const res = await fetch(url, { cache: 'no-store', signal: ctrl.signal }); return res; } finally { clearTimeout(t); }
+    }
+
+    async function loadModels(forceModel) {
+      const server = serverSel.value;
+      const srv = LLM_SERVERS.find(s => s.url === server) || {};
+      let names = [], live = false;
+      modelSel.innerHTML = '';
+      const loading = document.createElement('option');
+      loading.value = ''; loading.textContent = 'Loading models...'; modelSel.appendChild(loading);
+      try { const res = await fetchJson('/api/server_models?server=' + encodeURIComponent(srv.name || server), 8000); if (res.ok) { const data = await res.json(); names = data.models || []; live = !!data.live; } } catch (e) {}
+      if (!names.length) { names = []; if (srv.model) names.push(srv.model); LLM_MODELS.forEach(m => { if (!names.includes(m)) names.push(m); }); }
+      window.__spicychatConverterAllModels = names;
+      applyModelFilter(names, live);
+      const saved = forceModel || (() => { try { return (JSON.parse(localStorage.getItem('spicychatConverterLlm') || '{}')).model; } catch (e) { return ''; } })();
+      modelSel.value = (saved && names.includes(saved)) ? saved : (srv.model && names.includes(srv.model)) ? srv.model : names[0] || '';
+      modelSel.onchange = saveLlm; saveLlm();
+    }
+
+    function applyModelFilter(names, live) {
+      const filter = (modelFilterEl && modelFilterEl.value || '').trim().toLowerCase();
+      modelSel.innerHTML = ''; let shown = 0;
+      names.forEach(m => { if (!filter || m.toLowerCase().includes(filter)) { const o = document.createElement('option'); o.value = m; o.textContent = m + (live ? '' : ' (config)'); modelSel.appendChild(o); shown++; } });
+      if (modelFilterCount) modelFilterCount.textContent = filter ? (shown + ' of ' + names.length + ' models') : 'all models';
+      if (modelSel.options.length === 0) { const o = document.createElement('option'); o.value = ''; o.textContent = 'No models match filter'; modelSel.appendChild(o); }
+      if (!modelFilterEl.oninput) modelFilterEl.oninput = () => applyModelFilter(window.__spicychatConverterAllModels || names, live);
+    }
+
+    function saveLlm() { try { localStorage.setItem('spicychatConverterLlm', JSON.stringify(llmChoice())); } catch (e) {} }
+
+    document.querySelectorAll('.copyBtn').forEach(b => { const orig = b.textContent; b.onclick = async () => { const el = document.getElementById(b.dataset.copy); const text = ('value' in el) ? (el.value || '') : (el.textContent || ''); try { await navigator.clipboard.writeText(text); b.textContent = 'Copied!'; } catch (e) { if ('select' in el) { el.select(); document.execCommand('copy'); } else { const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); } b.textContent = 'Copied!'; } setTimeout(() => b.textContent = orig, 1200); }; });
+
+    processBtn.onclick = async () => {
+      const inputText = spicychatInput.value.trim();
+      if (!inputText) { setStatus('Paste SpicyChat data first.', true); return; }
+      const llm = llmChoice(); if (!llm.server || !llm.model) { setStatus('Pick an LLM server and model first.', true); return; }
+      openingSceneOut.value = '';
+      roleDescriptionOut.value = '';
+      roleSummaryOut.value = '';
+      imagePromptOut.value = '';
+      publishedPayload = '';
+      savedLocalPayload = '';
+      setRoleNameNote('');
+      processBtn.disabled = true; refreshPublishButton(); refreshLocalButton(); setStatus('Processing with ' + llmLabel() + '...');
+      try {
+        const res = await fetch('/api/spicychat_convert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spicychat_text: inputText, role_name: roleNameInput.value.trim(), server_url: llm.server, model: llm.model, image_look: "sultry" }) });
+        if (!res.ok) { let msg = 'HTTP ' + res.status; try { msg = (await res.json()).error || msg; } catch (e) {} throw new Error(msg); }
+        const data = await res.json();
+        openingSceneOut.value = data.opening_scene || '';
+        roleDescriptionOut.value = data.role_description || '';
+        roleSummaryOut.value = data.role_summary_50_words || '';
+        imagePromptOut.value = data.perchance_image_prompt || '';
+        // Same idea as Role Maker's prefilled local name: the paste names the
+        // character, so the Role Name box (and both publish buttons) light up
+        // without a detour to the field. A typed name is never overwritten.
+        applyConversionName(data);
+        refreshPublishButton(); refreshLocalButton();
+        setStatus('Done (' + llmLabel() + ').', false);
+      } catch (e) { setStatus('Failed: ' + e.message, true); } finally { processBtn.disabled = false; refreshPublishButton(); refreshLocalButton(); }
+    };
+
+    document.getElementById('resetBtn').onclick = () => {
+      spicychatInput.value = '';
+      openingSceneOut.value = '';
+      roleDescriptionOut.value = '';
+      roleSummaryOut.value = '';
+      imagePromptOut.value = '';
+      roleNameInput.value = '';
+      delete roleNameInput.dataset.touched;
+      setRoleNameNote('');
+      publishedPayload = '';
+      savedLocalPayload = '';
+      publishStatus.textContent = '';
+      publishLocalStatus.textContent = '';
+      clearRoleImage();
+      refreshPublishButton();
+      refreshLocalButton();
+      setStatus('Cleared — paste new SpicyChat data.');
+      spicychatInput.focus();
+    };
+
+    publishProcessBtn.onclick = () => processBtn.click();
+    publishResetBtn.onclick = () => document.getElementById('resetBtn').click();
+    document.getElementById('uploadRoleImageBtn').onclick = () => roleImageFileInput.click();
+    roleImageFileInput.onchange = () => {
+      const file = (roleImageFileInput.files || [])[0];
+      roleImageFileInput.value = '';
+      if (file) setRoleImage(file);
+    };
+    document.getElementById('clearRoleImageBtn').onclick = clearRoleImage;
+    document.getElementById('pasteRoleImageBtn').onclick = async () => {
+      if (!window.isSecureContext || !navigator.clipboard || !navigator.clipboard.read) {
+        setRoleImageStatus('Clipboard access is unavailable here. Press Ctrl+V anywhere on this page, or use Upload image.', true);
+        return;
+      }
+      try {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const type = item.types.find(value => value.startsWith('image/'));
+          if (type) {
+            setRoleImage(await item.getType(type));
+            return;
+          }
+        }
+        setRoleImageStatus('No image found in the clipboard. Copy an image, then try again.', true);
+      } catch (e) {
+        setRoleImageStatus('Clipboard access was blocked. Press Ctrl+V anywhere on this page, or use Upload image.', true);
+      }
+    };
+    document.addEventListener('paste', event => {
+      const items = event.clipboardData && event.clipboardData.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            event.preventDefault();
+            setRoleImage(file);
+            return;
+          }
+        }
+      }
+    });
+    ['dragenter', 'dragover'].forEach(eventName => roleImageDrop.addEventListener(eventName, event => {
+      event.preventDefault();
+      roleImageDrop.classList.add('border-indigo-500', 'text-indigo-300');
+    }));
+    ['dragleave', 'dragend'].forEach(eventName => roleImageDrop.addEventListener(eventName, () => {
+      roleImageDrop.classList.remove('border-indigo-500', 'text-indigo-300');
+    }));
+    roleImageDrop.addEventListener('drop', event => {
+      event.preventDefault();
+      roleImageDrop.classList.remove('border-indigo-500', 'text-indigo-300');
+      const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+      if (file) setRoleImage(file);
+    });
+    [thumbHostImgbb, thumbHostCatbox].forEach(input => input.addEventListener('change', () => {
+      if (roleImageBlob) setRoleImageStatus('Thumbnail ready. It will be uploaded to ' +
+        (selectedThumbnailHost() === 'catbox' ? 'Catbox' : 'ImgBB') + ' when published.', false);
+      refreshPublishButton();
+    }));
+
+    [roleNameInput, openingSceneOut, roleDescriptionOut, roleSummaryOut, imagePromptOut].forEach(el => {
+      el.addEventListener('input', () => {
+        if (el === roleNameInput) roleNameInput.dataset.touched = '1';
+        refreshPublishButton();
+        refreshLocalButton();
+      });
+    });
+
+    publishLocalBtn.onclick = async () => {
+      const name = roleNameSlug();
+      const role = roleDescriptionOut.value.trim();
+      if (!name || !role || publishLocalBusy) return;
+      const openingScene = openingSceneOut.value.trim();
+      const imageBlob = roleImageBlob;
+      const imageRevision = roleImageRevision;
+      if (!imageBlob && !window.confirm('No thumbnail is selected. Save this role locally without a portrait image?')) return;
+      publishLocalBusy = true;
+      refreshLocalButton();
+      setLocalStatus('Saving chats/roles/' + name + '.txt…', false);
+      const saveRole = async (roleName) => {
+        const imageBase64 = imageBlob ? await roleImageBase64(imageBlob) : '';
+        const response = await fetch('/api/roles/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: roleName,
+            text: role,
+            opening_scene: openingScene,
+            image_png: imageBase64,
+            image_ext: '.jpg',
+            summary_50w: roleSummaryOut.value.trim(),
+            overwrite: false
+          })
+        });
+        let result = {};
+        try { result = await response.json(); } catch (e) {}
+        if (response.status === 409 && result.conflict) return { conflict: true, result };
+        if (!response.ok) throw new Error(result.error || 'HTTP ' + response.status);
+        return { result };
+      };
+
+      try {
+        let saved = await saveRole(name);
+        if (saved.conflict) {
+          const suggested = (saved.result.data && saved.result.data.suggested) || (name + '_2');
+          const alternate = window.prompt('That role name already exists. Enter a new name to save a separate copy, or cancel to leave it unchanged.', suggested);
+          if (!alternate || !alternate.trim()) {
+            setLocalStatus('Nothing saved — the existing role was left unchanged.', false);
+            return;
+          }
+          const nextName = alternate.trim();
+          saved = await saveRole(nextName);
+          if (saved.conflict) throw new Error('That role name is also already in use.');
+          roleNameInput.value = (saved.result.data && saved.result.data.name) || nextName;
+        }
+        const savedName = (saved.result.data && saved.result.data.name) || name;
+        savedLocalPayload = JSON.stringify({
+          name: savedName,
+          text: role,
+          opening_scene: openingScene,
+          thumbnail_revision: imageRevision
+        });
+        setLocalStatus('Saved chats/roles/' + savedName + '.txt' +
+          (imageBlob ? ' with its 450×450 thumbnail' : ' without a portrait image') +
+          ' — load it with .role ' + savedName + '.', false);
+      } catch (e) {
+        setLocalStatus('Local save failed: ' + e.message, true);
+      } finally {
+        publishLocalBusy = false;
+        refreshLocalButton();
+      }
+    };
+
+    publishOnlineBtn.onclick = async () => {
+      const data = publishData();
+      const imageBlob = roleImageBlob;
+      const host = selectedThumbnailHost();
+      const signature = currentPublishSignature();
+      if (!data || !imageBlob || !publishHasToken || publishBusy) return;
+      if (!window.confirm('Publish this role publicly to the Online Library with its 450×450 thumbnail?')) {
+        setPublishStatus('Not published.', false);
+        return;
+      }
+      if (signature !== currentPublishSignature()) return;
+      publishBusy = true;
+      refreshPublishButton(); refreshLocalButton();
+      try {
+        const imageURL = await uploadRoleThumbnail(imageBlob, host, data.filename);
+        if (roleImageBlob !== imageBlob || signature !== currentPublishSignature()) {
+          throw new Error('The role or thumbnail changed during upload; please publish again.');
+        }
+        const safeImageURL = imageURL.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+          .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        data.payload.files['thumb.md'] =
+          '<img width="450" height="450" alt="image" src="' + safeImageURL + '" />\n';
+        setPublishStatus('Creating public gist as ' + data.filename + '…', false);
+        const res = await fetch('/api/github/gist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data.payload)
+        });
+        let result = {};
+        try { result = await res.json(); } catch (e) {}
+        if (!res.ok) throw new Error(result.error || 'HTTP ' + res.status);
+        publishedPayload = signature;
+        publishStatus.className = 'hint text-xs text-indigo-300';
+        publishStatus.textContent = '';
+        if (result.html_url) {
+          const link = document.createElement('a');
+          link.href = result.html_url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.textContent = result.html_url;
+          publishStatus.append('Published: ', link);
+        } else {
+          setPublishStatus('Published, but GitHub returned no URL.', true);
+        }
+      } catch (e) {
+        setPublishStatus('Publish failed: ' + e.message, true);
+      } finally {
+        publishBusy = false;
+        refreshPublishButton(); refreshLocalButton();
+      }
+    };
+
+    loadServers();
+    loadPublishConfig();
+  </script>
+</body>
+</html>

@@ -5,11 +5,13 @@ function provData(row){return{type:row.querySelector('.ptype').value,api_key:row
 async function save(){const bots=Array.from(document.querySelectorAll('#bots .bot')).map(function(r){return{name:r.querySelector('.bname').value,token:r.querySelector('.btok').value};});
 const provs=Array.from(document.querySelectorAll('#provs .prov')).map(function(r){const d=provData(r);return{name:r.querySelector('.pname').value,type:d.type,api_key:d.api_key,model:d.model,api_base:d.api_base};});
 const gist_github_token = document.getElementById('gist_github_token').value;
+const imgbb_api_key = document.getElementById('imgbb_api_key').value;
 const m=document.getElementById('saveMsg');m.textContent='saving...';
-try{const saved=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:Number(document.getElementById('user_id').value||0),debug:document.getElementById('debug').checked,bots:bots,providers:provs,gist_github_token:gist_github_token})});const s=saved.bot_sync||{};let msg='saved.';if((s.started||[]).length)msg+=' Bot started: '+s.started.join(', ')+'.';if((s.errors||[]).length)msg+=' Bot error: '+s.errors.join('; ');m.textContent=msg;setupMarkSaved();}catch(e){m.textContent='ERR '+e.message;}}
+try{const saved=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_id:Number(document.getElementById('user_id').value||0),debug:document.getElementById('debug').checked,bots:bots,providers:provs,gist_github_token:gist_github_token,imgbb_api_key:imgbb_api_key})});const s=saved.bot_sync||{};let msg='saved.';if((s.started||[]).length)msg+=' Bot started: '+s.started.join(', ')+'.';if((s.errors||[]).length)msg+=' Bot error: '+s.errors.join('; ');m.textContent=msg;setupMarkSaved();}catch(e){m.textContent='ERR '+e.message;}}
 (async function(){try{const j=await api('/api/config');document.getElementById('user_id').value=j.user_id||'';
 document.getElementById('debug').checked=!!j.debug;
 if(j.gist_github_token) document.getElementById('gist_github_token').value=j.gist_github_token;
+if(j.imgbb_api_key) document.getElementById('imgbb_api_key').value=j.imgbb_api_key;
 (j.bots||[]).forEach(function(b){document.getElementById('bots').appendChild(botRow(b));});
 (j.providers||[]).forEach(function(p){document.getElementById('provs').appendChild(provRow(p));});
 if(!(j.bots||[]).length)addBot();if(!(j.providers||[]).length)addProv('openrouter');}catch(e){addBot();addProv('openrouter');}setupMarkSaved();})();function botRow(b){b=b||{};const d=document.createElement('div');d.className='bot';
@@ -61,6 +63,7 @@ function setupState() {
     user_id: document.getElementById('user_id').value,
     debug: document.getElementById('debug').checked,
     gist_github_token: document.getElementById('gist_github_token').value,
+    imgbb_api_key: document.getElementById('imgbb_api_key').value,
     bots: bots, providers: provs,
   });
 }
