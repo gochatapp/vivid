@@ -164,6 +164,7 @@
       </div>
 
       <div class="space-y-5">
+        <p class="hint text-[11px] text-slate-500 px-1">All fields below are editable — type over the generated text and your edits are used for local saves and publishing.</p>
         <!-- Opening Scene Output Card -->
         <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
           <div class="outRow flex flex-col gap-1.5">
@@ -173,7 +174,7 @@
                 <i class="fa-regular fa-copy"></i> Copy
               </button>
             </div>
-            <textarea id="openingSceneOut" readonly rows="10" placeholder="Opening scene (Greeting + Scenario) appears here..." class="w-full rounded-xl px-3 py-2.5 text-xs font-mono leading-relaxed"></textarea>
+            <textarea id="openingSceneOut" rows="10" placeholder="Opening scene (Greeting + Scenario) appears here..." class="w-full rounded-xl px-3 py-2.5 text-xs font-mono leading-relaxed"></textarea>
           </div>
         </div>
 
@@ -186,7 +187,7 @@
                 <i class="fa-regular fa-copy"></i> Copy
               </button>
             </div>
-            <textarea id="roleDescriptionOut" readonly rows="20" placeholder="Role description (400+ words, opening with Name / Age / Gender / Location) appears here..." class="w-full rounded-xl px-3 py-2.5 text-xs font-mono leading-relaxed"></textarea>
+            <textarea id="roleDescriptionOut" rows="20" placeholder="Role description (400+ words, opening with Name / Age / Gender / Location) appears here..." class="w-full rounded-xl px-3 py-2.5 text-xs font-mono leading-relaxed"></textarea>
             <div class="hint text-[11px] text-slate-500 px-1">Role descriptions are written as a full character sheet: 400+ words, opening with Name, Age, Gender and Location / Setting — the surname, age, gender and setting are invented whenever your paste leaves them out.</div>
           </div>
         </div>
@@ -200,7 +201,7 @@
                 <i class="fa-regular fa-copy"></i> Copy
               </button>
             </div>
-            <textarea id="roleSummaryOut" readonly rows="3" placeholder="50-word summary appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono"></textarea>
+            <textarea id="roleSummaryOut" rows="3" placeholder="50-word summary appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono"></textarea>
           </div>
         </div>
 
@@ -213,7 +214,7 @@
                 <i class="fa-regular fa-copy"></i> Copy
               </button>
             </div>
-            <textarea id="imagePromptOut" readonly rows="3" placeholder="Image prompt appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono leading-relaxed"></textarea>
+            <textarea id="imagePromptOut" rows="3" placeholder="Image prompt appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono leading-relaxed"></textarea>
             <div class="hint text-[11px] text-slate-500 px-1">Generated prompts are framed from the hips up, with an attractive, smiling face and the mouth and expression matched to the character's personality.</div>
           </div>
           <div class="space-y-2">
@@ -382,7 +383,7 @@
       const data = publishData();
       const missing = !publishHasToken ? 'Online publishing needs a GitHub token — add one in Setup.'
         : !roleNameSlug() ? 'Enter a Role Name above to enable publishing.'
-        : !data ? 'Run Process to generate the role details and image prompt.'
+        : !data ? 'Add a Role Description and image prompt below — or run Process to generate them.'
         : !roleImageBlob ? 'Paste or upload a 450×450 thumbnail to publish online — Publish Local works without one.'
         : '';
       publishGateHint.textContent = missing;
@@ -400,7 +401,7 @@
         : publishBusy ? 'Publishing…'
         : processBtn.disabled ? 'Wait for processing to finish.'
         : !roleNameSlug() ? 'Enter a role name first.'
-        : !roleDescriptionOut.value.trim() || !imagePromptOut.value.trim() ? 'Process the SpicyChat data first.'
+        : !roleDescriptionOut.value.trim() || !imagePromptOut.value.trim() ? 'Add a Role Description and image prompt first — or run Process.'
         : !roleImageBlob ? 'Paste or upload a 450×450 thumbnail first.'
         : currentPayload === publishedPayload ? 'This role has already been published.'
         : '';
@@ -414,13 +415,14 @@
         name: slug,
         text: role,
         opening_scene: openingSceneOut.value.trim(),
+        summary: roleSummaryOut.value.trim(),
         thumbnail_revision: roleImageRevision
       }) : '';
       publishLocalBtn.disabled = publishLocalBusy || publishBusy || processBtn.disabled || !currentPayload || currentPayload === savedLocalPayload;
       publishLocalBtn.title = publishLocalBusy ? 'Saving…'
         : processBtn.disabled ? 'Wait for processing to finish.'
         : !slug ? 'Enter a role name using letters or numbers.'
-        : !role ? 'Process the SpicyChat data first.'
+        : !role ? 'Add a Role Description first — or run Process.'
         : currentPayload === savedLocalPayload ? 'This role is already saved locally.'
         : '';
       publishResetBtn.disabled = processBtn.disabled || publishBusy || publishLocalBusy;
@@ -792,6 +794,7 @@
           name: savedName,
           text: role,
           opening_scene: openingScene,
+          summary: roleSummaryOut.value.trim(),
           thumbnail_revision: imageRevision
         });
         setLocalStatus('Saved chats/roles/' + savedName + '.txt' +

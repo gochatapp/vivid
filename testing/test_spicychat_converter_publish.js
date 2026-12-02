@@ -165,6 +165,7 @@ savedLocalPayload = JSON.stringify({
   name: "Mara",
   text: roleDescriptionOut.value.trim(),
   opening_scene: openingSceneOut.value.trim(),
+  summary: roleSummaryOut.value.trim(),
   thumbnail_revision: roleImageRevision,
 });
 refreshBoth();
@@ -176,6 +177,25 @@ check("Publish Online is unaffected", publishOnlineBtn.disabled === false);
 roleImageRevision = 2;
 refreshBoth();
 check("new thumbnail re-enables Publish Local", publishLocalBtn.disabled === false);
+
+// The outputs are hand-editable, so a summary-only edit still has to reach
+// the saved .txt (its summary_50w) instead of leaving the button dead.
+console.log("\nediting an output field");
+savedLocalPayload = JSON.stringify({
+  name: "Mara",
+  text: roleDescriptionOut.value.trim(),
+  opening_scene: openingSceneOut.value.trim(),
+  summary: roleSummaryOut.value.trim(),
+  thumbnail_revision: roleImageRevision,
+});
+refreshBoth();
+check("matching save payload disables Publish Local", publishLocalBtn.disabled);
+roleSummaryOut.value = "Mara keeps her soft streak well hidden.";
+refreshBoth();
+check("editing the Role Summary re-enables Publish Local",
+  publishLocalBtn.disabled === false, publishLocalBtn.title);
+roleSummaryOut.value = "";
+refreshBoth();
 
 console.log("\nbusy state");
 publishLocalBusy = true;
@@ -292,6 +312,9 @@ check("gist description comes from the Role Summary",
   html.includes("description: roleSummaryOut.value.trim()"));
 check("Publish Local sends the Role Summary as summary_50w",
   html.includes("summary_50w: roleSummaryOut.value.trim()"));
+check("Publish Local tracks summary edits in its save signature",
+  (html.match(/summary: roleSummaryOut\.value\.trim\(\)/g) || []).length === 2,
+  (html.match(/summary: roleSummaryOut\.value\.trim\(\)/g) || []).length);
 check("the publish card explains where the description comes from",
   html.includes("The gist description is the Role Summary (50 words) generated below."));
 check("no duplicate publish button",

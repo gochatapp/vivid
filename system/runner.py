@@ -20,7 +20,7 @@ from .handlers import setup_handlers
 from .web_server import create_web_app
 from telegram.ext import Application
 
-WEB_PORT = int(os.environ.get("VIVID_WEB_PORT", "8080"))
+WEB_PORT = int(os.environ.get("VIVID_WEB_PORT", "3030"))
 SETUP_URL = f"http://localhost:{WEB_PORT}/setup"
 
 # The one tracker every module shares. ``bot_instance.py`` and ``handlers.py``

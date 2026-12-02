@@ -141,6 +141,8 @@ to run vivid
 python -m system
 ```
 
+The web setup / config editor runs on **http://localhost:3030/setup** (change the port with the `VIVID_WEB_PORT` environment variable, e.g. `set VIVID_WEB_PORT=8090` on Windows or `VIVID_WEB_PORT=8090 python -m system` on Linux/macOS).
+
 or you can run these wrapper commands that start venv automatically (easier to do this)
 
 #### Windows

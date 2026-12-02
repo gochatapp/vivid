@@ -26,7 +26,7 @@ TINY_PNG_B64 = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8"
     "z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
 )
-DEFAULT_BASE = "http://127.0.0.1:8080"
+DEFAULT_BASE = "http://127.0.0.1:3030"
 
 
 def key_from_config() -> str:

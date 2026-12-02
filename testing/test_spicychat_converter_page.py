@@ -4,8 +4,9 @@ Smoke test for the SpicyChat Converter page's publish wiring.
 Only issues GET requests plus one deliberately invalid POST, so it never starts
 bots, touches the real config or calls an LLM. It verifies the page serves, that
 Role Name sits inside the Process & Publish card (it gates both publish buttons),
-that the visible "what is still missing" hint exists, and that the page script
-prefills the name from the API's role_name field without clobbering typed input.
+that the visible "what is still missing" hint exists, that the page script
+prefills the name from the API's role_name field without clobbering typed input,
+and that every generated output field is hand-editable.
 
 Run:  python testing/test_spicychat_converter_page.py
 """
@@ -117,7 +118,21 @@ async def run():
               "Role description (400+ words, opening with Name / Age / Gender / Location)"
               in body)
         check("role description field is tall enough for a full sheet",
-              'id="roleDescriptionOut" readonly rows="20"' in body)
+              'id="roleDescriptionOut" rows="20"' in body)
+
+        # Every generated output is hand-editable: the page's input listeners
+        # refresh both publish gates, so edits flow into the gist description,
+        # the local save and the published files.
+        for field_id in ("openingSceneOut", "roleDescriptionOut",
+                         "roleSummaryOut", "imagePromptOut"):
+            tag_start = body.find('id="' + field_id + '"')
+            tag = body[tag_start:body.find(">", tag_start)] if tag_start >= 0 else ""
+            check(field_id + " output exists once",
+                  body.count('id="' + field_id + '"') == 1,
+                  "count=" + str(body.count('id="' + field_id + '"')))
+            check(field_id + " output is editable", "readonly" not in tag, tag)
+        check("page says the outputs are editable",
+              "All fields below are editable" in body)
 
         check("publish local button present", 'id="publishLocalBtn"' in body)
         check("publish online button present", 'id="publishOnlineBtn"' in body)
