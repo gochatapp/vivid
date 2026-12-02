@@ -278,7 +278,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.element` / `.el` - List story elements\n"
         "• `.element [N|NAME] [on|off]`; `.element all off`\n"
         "• `.element edit N`; `.element save NAME TEXT`\n"
-        "• `.install GIST_ID_OR_URL` - Install a role or story from a GitHub Gist\n\n"
+        "• `.install GIST_ID_OR_URL` - Install a role, story, or persona from a GitHub Gist\n\n"
         "*Chats and history*\n"
         "• `.clear` - Clear conversation memory; backs up the chat or story first\n"
         "• `.clean` / `.cl` - Clear memory, back it up, and remove chat messages\n"
@@ -1932,11 +1932,51 @@ def extract_gist_id(input_str: str) -> str:
     return input_str.strip()
 
 
+ROLE_TAG_PREFIX = "GOCHATAPPROLETAG_"
+STORY_TAG_PREFIX = "GOCHATAPPSTORYTAG_"
+PERSONA_TAG_PREFIX = "GOCHATAPPPERSONATAG_"
+
+
+def _detect_gist_tag(files):
+    """
+    Return (role_tag, story_tag, persona_tag) filenames from a gist's files.
+
+    Persona gists publish ``GOCHATAPPPERSONATAG_<name>_summary.txt`` next to the
+    real persona file, so ``*_summary`` entries are skipped: the summary is a
+    store blurb, not a persona.
+    """
+    role_tag = story_tag = persona_tag = None
+    for filename in files:
+        if ROLE_TAG_PREFIX in filename:
+            role_tag = filename
+        elif STORY_TAG_PREFIX in filename:
+            story_tag = filename
+        elif (PERSONA_TAG_PREFIX in filename
+              and not Path(filename).stem.endswith("_summary")):
+            persona_tag = filename
+    return role_tag, story_tag, persona_tag
+
+
+def _sanitize_persona_name(name):
+    """
+    Sanitize a persona name for the filesystem.
+
+    Matches web_server._sanitize_role_name so a gist installed from chat and
+    from browser.html end up with the same file names.
+    """
+    name = (name or "").strip().replace(" ", "_")
+    name = re.sub(r"[^A-Za-z0-9_-]", "", name)
+    name = re.sub(r"[_-]{2,}", "_", name)
+    name = name.strip("_-")
+    return name[:80] or "persona"
+
+
 async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Installs a role or story from a GitHub Gist using the GitHub API.
+    Installs a role, story, or persona from a GitHub Gist using the GitHub API.
     Usage: .install <gist_id_or_url>
-    Detects GOCHATAPPROLETAG_* for roles and GOCHATAPPSTORYTAG_* for stories.
+    Detects GOCHATAPPROLETAG_* for roles, GOCHATAPPSTORYTAG_* for stories, and
+    GOCHATAPPPERSONATAG_* for personas (which install into chats/personas/).
     Accepts full gist URLs or just the gist ID.
     """
     if update.effective_user.id != get_telegram_user_id():
@@ -1972,17 +2012,14 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await status_msg.edit_text("❌ No files found in gist.")
             return
 
-        # Detect role or story tag
-        role_tag_filename = None
-        story_tag_filename = None
-        for filename in files:
-            if "GOCHATAPPROLETAG_" in filename:
-                role_tag_filename = filename
-            elif "GOCHATAPPSTORYTAG_" in filename:
-                story_tag_filename = filename
+        # Detect role, story, or persona tag
+        role_tag_filename, story_tag_filename, persona_tag_filename = _detect_gist_tag(files)
 
-        if not role_tag_filename and not story_tag_filename:
-            await status_msg.edit_text("❌ No recognized tag found (GOCHATAPPROLETAG_* or GOCHATAPPSTORYTAG_*)")
+        if not role_tag_filename and not story_tag_filename and not persona_tag_filename:
+            await status_msg.edit_text(
+                "❌ No recognized tag found (GOCHATAPPROLETAG_*, "
+                "GOCHATAPPSTORYTAG_* or GOCHATAPPPERSONATAG_*)"
+            )
             return
 
         # Download all files to temp directory
@@ -2013,6 +2050,9 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             elif story_tag_filename:
                 story_tag_file = gist_root / story_tag_filename
                 await _install_story_from_gist(gist_id, gist_root, story_tag_file, status_msg, github_token)
+            elif persona_tag_filename:
+                persona_tag_file = gist_root / persona_tag_filename
+                await _install_persona_from_gist(gist_id, gist_root, persona_tag_file, status_msg, github_token)
 
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -2093,6 +2133,88 @@ async def _install_role_from_gist(gist_id, gist_root, role_tag_file, status_msg,
                 print(f"⚠️ Failed to download role image from {url}: {e}")
 
     await status_msg.edit_text(f"✅ Role installed: `{full_name}.txt`\nUse `.role` to select it.")
+
+
+async def _install_persona_from_gist(gist_id, gist_root, persona_tag_file, status_msg, github_token=None):
+    """
+    Helper to install a persona from gist files.
+
+    Mirrors web_server._install_persona_from_store (used by browser.html) so the
+    same gist yields the same files from either installer:
+      chats/personas/<name>!<gist_id>.txt
+      chats/personas/<name>!<gist_id>+opening_scene.md   (when the gist has one)
+      chats/personas/<name>!<gist_id>.<ext>              (image from thumb.md)
+    """
+    # Extract persona name from tag file (GOCHATAPPPERSONATAG_Mikey_T.txt -> Mikey_T)
+    persona_name = persona_tag_file.stem.replace(PERSONA_TAG_PREFIX, "")
+    persona_name = _sanitize_persona_name(persona_name)
+    full_name = f"{persona_name}!{gist_id}"
+
+    # Read persona content
+    persona_content = persona_tag_file.read_text(encoding='utf-8')
+    if not persona_content.strip():
+        await status_msg.edit_text("❌ The persona file in this gist is empty.")
+        return
+
+    CHAT_PERSONAS_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Look for the image thumbnail and the opening scene sidecar. New gists
+    # publish opening_scene.md; opening_scene.txt is still honoured.
+    thumb_md = None
+    opening_scene_candidates = {}
+    for f in gist_root.rglob("*"):
+        if f.is_file():
+            if f.name == "thumb.md":
+                thumb_md = f.read_text(encoding='utf-8')
+            elif f.name in ("opening_scene.md", "opening_scene.txt"):
+                opening_scene_candidates[f.name] = f.read_text(encoding='utf-8')
+
+    # Save persona text
+    persona_file = CHAT_PERSONAS_DIR / f"{full_name}.txt"
+    persona_file.write_text(persona_content, encoding='utf-8')
+
+    # Save opening scene if present
+    opening_scene_content = (
+        opening_scene_candidates.get("opening_scene.md")
+        or opening_scene_candidates.get("opening_scene.txt")
+    )
+    if opening_scene_content:
+        # Keep only the narrative scene, discard summary after ---
+        clean_scene = opening_scene_content.split('\n---\n')[0].strip()
+        if clean_scene:
+            opening_scene_file = CHAT_PERSONAS_DIR / f"{full_name}+opening_scene.md"
+            opening_scene_file.write_text(clean_scene, encoding='utf-8')
+            print(f"✅ Saved persona opening scene: {opening_scene_file.name}")
+
+    # Build headers for image downloads
+    img_headers = {'User-Agent': 'Mozilla/5.0'}
+    if github_token and github_token != "your-github-token":
+        img_headers['Authorization'] = f"token {github_token}"
+
+    # Download and save images if thumb.md contains image URLs
+    if thumb_md:
+        img_urls = re.findall(r'src="([^"]+)"', thumb_md)
+        for i, url in enumerate(img_urls):
+            try:
+                # Extract file extension from URL (default to .jpg)
+                parsed_url = urllib.parse.urlparse(url)
+                ext = os.path.splitext(parsed_url.path)[1]
+                if not ext:
+                    ext = ".jpg"
+                img_name = f"{full_name}{ext}" if i == 0 else f"{full_name}_{i}{ext}"
+                img_path = CHAT_PERSONAS_DIR / img_name
+
+                # Use urllib with headers
+                req = urllib.request.Request(url, headers=img_headers)
+                with urllib.request.urlopen(req, timeout=30) as response:
+                    img_path.write_bytes(response.read())
+                print(f"✅ Downloaded persona image: {img_name}")
+            except Exception as e:
+                print(f"⚠️ Failed to download persona image from {url}: {e}")
+
+    await status_msg.edit_text(
+        f"✅ Persona installed: `{full_name}.txt`\nUse `.persona` to select it."
+    )
 
 
 async def _install_story_from_gist(gist_id, gist_root, story_tag_file, status_msg, github_token=None):

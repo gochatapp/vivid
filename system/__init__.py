@@ -73,6 +73,7 @@ from .handlers import (
     LAZY_COMMAND_MAP,
     _install_role_from_gist,
     _install_story_from_gist,
+    _install_persona_from_gist,
 )
 from .web_server import create_web_app
 from .runner import main
@@ -136,6 +137,7 @@ __all__ = [
     "LAZY_COMMAND_MAP",
     "_install_role_from_gist",
     "_install_story_from_gist",
+    "_install_persona_from_gist",
     # web_server
     "create_web_app",
     # runner
