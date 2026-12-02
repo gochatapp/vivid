@@ -151,6 +151,57 @@ async def run():
                 resp = await client.get("/api/personas?name=Nope")
                 check("status 404", resp.status == 404, f"got {resp.status}")
 
+                # --- Published persona stored as name!gist_id --------------
+                print("\nGET /api/personas?name=Aiko!0123456789abcdef")
+                gist_stem = "Aiko!0123456789abcdef"
+                (personas_dir / f"{gist_stem}.txt").write_text(
+                    "Published Aiko.", encoding="utf-8")
+                (personas_dir / f"{gist_stem}.image_desc").write_text(
+                    "gist image", encoding="utf-8")
+                resp = await client.get("/api/personas", params={"name": gist_stem})
+                data = await resp.json()
+                check("status 200", resp.status == 200, f"got {resp.status}")
+                check("gist-named text loads", data.get("text") == "Published Aiko.", data)
+                check("name keeps the gist id", data.get("name") == gist_stem, data)
+                resp = await client.get("/api/personas?names_only=1")
+                data = await resp.json()
+                check("gist-named persona listed", gist_stem in data.get("personas", []), data)
+
+                # --- Local re-save of a published persona keeps its stem -----
+                print("\nPOST /api/personas (local save of name!gist_id)")
+                resp = await client.post("/api/personas", json={
+                    "name": gist_stem,
+                    "text": "Updated published Aiko.",
+                    "modality": "local",
+                })
+                data = await resp.json()
+                check("status 200", resp.status == 200, f"got {resp.status}")
+                check("gist stem preserved", data.get("name") == gist_stem, data)
+                check("gist-named txt updated",
+                      (personas_dir / f"{gist_stem}.txt").read_text(encoding="utf-8")
+                      == "Updated published Aiko.")
+
+                # --- modality=gist must not write local files --------------
+                print("\nPOST /api/personas (modality=gist, no token)")
+                resp = await client.post("/api/personas", json={
+                    "name": "RemoteOnly", "text": "Remote persona.", "modality": "gist",
+                })
+                data = await resp.json()
+                check("status 200", resp.status == 200, f"got {resp.status}")
+                check("modality echoed", data.get("modality") == "gist", data)
+                check("no local txt for gist-only",
+                      not (personas_dir / "RemoteOnly.txt").exists())
+
+                # --- modality=local keeps the plain name -------------------
+                print("\nPOST /api/personas (modality=local)")
+                resp = await client.post("/api/personas", json={
+                    "name": "LocalOnly", "text": "Local persona.", "modality": "local",
+                })
+                data = await resp.json()
+                check("status 200", resp.status == 200, f"got {resp.status}")
+                check("local name is plain", data.get("name") == "LocalOnly", data)
+                check("local txt written", (personas_dir / "LocalOnly.txt").exists())
+
                 # --- Templates list (builtin + user merged) ----------------
                 print("\nGET /api/persona_templates?names_only=1")
                 resp = await client.get("/api/persona_templates?names_only=1")

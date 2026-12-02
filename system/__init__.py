@@ -51,7 +51,13 @@ from .providers import (
     create_provider,
 )
 from .tracker import BotUsageTracker, tracker
-from .bot_instance import BotInstance
+from .bot_instance import (
+    BotInstance,
+    format_context_text,
+    parse_context_text,
+    get_bot_status_dict,
+    apply_status_dict,
+)
 from .content import (
     get_role_content,
     get_persona_content,
@@ -60,8 +66,14 @@ from .content import (
     get_character_content,
     get_element_content,
     get_scene_content,
+    get_opening_scene,
 )
-from .handlers import setup_handlers, LAZY_COMMAND_MAP
+from .handlers import (
+    setup_handlers,
+    LAZY_COMMAND_MAP,
+    _install_role_from_gist,
+    _install_story_from_gist,
+)
 from .web_server import create_web_app
 from .runner import main
 
@@ -106,6 +118,10 @@ __all__ = [
     "tracker",
     # bot_instance
     "BotInstance",
+    "format_context_text",
+    "parse_context_text",
+    "get_bot_status_dict",
+    "apply_status_dict",
     # content
     "get_role_content",
     "get_persona_content",
@@ -114,9 +130,12 @@ __all__ = [
     "get_character_content",
     "get_element_content",
     "get_scene_content",
+    "get_opening_scene",
     # handlers
     "setup_handlers",
     "LAZY_COMMAND_MAP",
+    "_install_role_from_gist",
+    "_install_story_from_gist",
     # web_server
     "create_web_app",
     # runner

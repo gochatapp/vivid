@@ -4,6 +4,6 @@
 :: %* passes all arguments from the .bat to the .py script
 set "PY=.\.venv\Scripts\python.exe"
 if not exist "%PY%" set "PY=.\venv\Scripts\python.exe"
-"%PY%" vivid.py %*
+"%PY%" -m system %*
 
 pause

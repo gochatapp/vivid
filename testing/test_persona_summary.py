@@ -62,8 +62,10 @@ async def run():
                 check("single serverSelect", body.count('id="serverSelect"') == 1,
                       f"count={body.count('id=\"serverSelect\"')}")
                 check("single modelSelect", body.count('id="modelSelect"') == 1)
-                check("summary textarea present",
+                check("summary label present",
                       body.count('id="personaSummary"') == 1)
+                check("read-only summary label, not a textarea",
+                      '<textarea id="personaSummary"' not in body)
 
                 print("\nPOST /api/personas (generate_summary fallback)")
                 long_text = " ".join(f"word{i}" for i in range(1, 81))

@@ -1,4 +1,4 @@
-let DATA = { roles: [], stories: [] };
+let DATA = { roles: [], stories: [], personas: [] };
 let mode = "roles";
 let activeContrib = "all";
 let activeTags = [];
@@ -64,6 +64,7 @@ const grid = document.getElementById("grid");
 const tpl = document.getElementById("cardTpl");
 const tabRoles = document.getElementById("tabRoles");
 const tabStories = document.getElementById("tabStories");
+const tabPersonas = document.getElementById("tabPersonas");
 const contribList = document.getElementById("contribList");
 const tagOptions = document.getElementById("tagOptions");
 const tagActive = document.getElementById("tagActive");
@@ -142,7 +143,7 @@ async function refreshInstalled() {
 }
 
 // "Installed only" filters Roles down to what is present in chats/roles.
-// It has no meaning for Stories, so the option is hidden while browsing those.
+// It has no meaning for Stories or Personas, so the option is hidden while browsing those.
 function syncSortOptions() {
   if (!sortSel) return;
   const opt = [...sortSel.options].find(o => o.value === "installed");
@@ -177,6 +178,27 @@ async function installRole(gistId) {
   }
 }
 
+async function installPersona(gistId) {
+  try {
+    const res = await fetch("/api/store/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "persona", gist_id: gistId })
+    });
+    if (res.ok) {
+      const result = await res.json();
+      if (!result.ok) throw new Error("The server did not confirm the persona installation.");
+      installedSet.add(String(gistId));
+      if (sortOrder === "installed") render();
+      return { ok: true };
+    }
+    const txt = await res.text();
+    return { ok: false, error: txt || `HTTP ${res.status}` };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
 async function uninstallRole(gistId) {
   try {
     const res = await fetch("/api/store/uninstall", {
@@ -198,8 +220,30 @@ async function uninstallRole(gistId) {
   }
 }
 
+async function uninstallPersona(gistId) {
+  try {
+    const res = await fetch("/api/store/uninstall", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "persona", gist_id: gistId })
+    });
+    if (res.ok) {
+      installedSet.delete(gistId);
+      if (sortOrder === "installed") render();
+      return true;
+    }
+    const txt = await res.text();
+    alert("Uninstall failed: " + txt);
+    return false;
+  } catch (e) {
+    alert("Uninstall error: " + e);
+    return false;
+  }
+}
+
 tabRoles.onclick = () => setMode("roles");
 tabStories.onclick = () => setMode("stories");
+tabPersonas.onclick = () => setMode("personas");
 
 function prettyTitle(s) {
   s = String(s || "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
@@ -236,7 +280,7 @@ function isNsfwTagged(r) {
     .some(t => NSFW_RATING_TAGS.has(String(t).trim().toLowerCase()));
 }
 
-function card({ kind, id, title, img, desc, tags, quality, sfw, url }) {
+function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url }) {
   const el = tpl.content.cloneNode(true);
   const imgEl = el.querySelector("img");
   const link = el.querySelector(".thumbLink");
@@ -253,7 +297,10 @@ function card({ kind, id, title, img, desc, tags, quality, sfw, url }) {
     };
   }
   else { const d = document.createElement("div"); d.className = "noimg"; d.textContent = "No thumbnail"; imgEl.replaceWith(d); }
-  el.querySelector(".name").textContent = pretty;
+  const displaySubtitle = subtitle == null ? "" : String(subtitle).trim();
+  el.querySelector(".name").textContent = displaySubtitle
+    ? `${pretty} (${displaySubtitle})`
+    : pretty;
   const starsEl = el.querySelector(".stars");
   const starsRow = el.querySelector(".stars-row");
   const q = Number(quality) || 0;
@@ -309,10 +356,11 @@ function card({ kind, id, title, img, desc, tags, quality, sfw, url }) {
       };
       starsRow.appendChild(copyBtn);
     } else {
-      // Non-static cards don't need the button (detail page already shows
-      // the gist link), so collapse the row to keep card heights identical
-      // to before.
-      starsRow.remove();
+      // Non-static cards don't need the copy button. Unwrap the stars from
+      // the row instead of deleting the row: `.stars` is a child of
+      // `.stars-row`, so removing the row also removed the rating and left
+      // every card in the local browser without stars.
+      starsRow.replaceWith(starsEl);
     }
   }
   el.querySelector(".desc").textContent = trunc(desc, 170);
@@ -343,13 +391,15 @@ function card({ kind, id, title, img, desc, tags, quality, sfw, url }) {
   link.href = url || (staticBrowser ? "#" : "/browse");
   link.target = "_blank";
 
-  // Install / Uninstall buttons for roles only
-  if (kind === "roles" && !staticBrowser) {
+  // Install / Uninstall buttons for roles and personas
+  if ((kind === "roles" || kind === "personas") && !staticBrowser) {
     const installBtn = el.querySelector(".installBtn");
     const uninstallBtn = el.querySelector(".uninstallBtn");
     const installStatus = el.querySelector(".installStatus");
     const installId = String(id || "");
     const isInstalled = installedSet.has(installId);
+    const isPersona = kind === "personas";
+    const itemType = isPersona ? "persona" : "role";
     if (isInstalled) {
       installBtn.hidden = true;
       uninstallBtn.hidden = false;
@@ -364,10 +414,10 @@ function card({ kind, id, title, img, desc, tags, quality, sfw, url }) {
     installBtn.onclick = async () => {
       installBtn.disabled = true;
       installBtn.textContent = "Installing...";
-      installStatus.textContent = "Installing role and image...";
+      installStatus.textContent = `Installing ${itemType} and image...`;
       installStatus.classList.remove("error");
       installStatus.hidden = false;
-      const result = await installRole(installId);
+      const result = isPersona ? await installPersona(installId) : await installRole(installId);
       if (result.ok) {
         installBtn.hidden = true;
         uninstallBtn.hidden = false;
@@ -382,11 +432,11 @@ function card({ kind, id, title, img, desc, tags, quality, sfw, url }) {
     };
     uninstallBtn.onclick = async () => {
       const msg = `Uninstall "${pretty}"?\n\n` +
-        "This will delete all of your chats and history with this role. " +
+        `This will delete all of your chats and history with this ${itemType}. ` +
         "This cannot be undone.";
       if (!window.confirm(msg)) return;
       uninstallBtn.disabled = true;
-      const ok = await uninstallRole(id);
+      const ok = isPersona ? await uninstallPersona(id) : await uninstallRole(id);
       if (ok) {
         uninstallBtn.hidden = true;
         installBtn.hidden = false;
@@ -398,7 +448,7 @@ function card({ kind, id, title, img, desc, tags, quality, sfw, url }) {
       }
     };
   } else {
-    // hide both for non-roles (stories)
+    // hide both for non-roles/personas (stories)
     el.querySelector(".installBtn").hidden = true;
     el.querySelector(".installStatus").hidden = true;
     el.querySelector(".uninstallBtn").hidden = true;
@@ -426,14 +476,22 @@ function filteredItems() {
   const q = searchQuery.toLowerCase().trim();
   const bySearch = (r) => {
     if (!q) return true;
-    const hay = [r.rolename || r.storyname || r.id || "", r.description || "",
+    const name = r.rolename || r.storyname || r.personaname || r.id || "";
+    const hay = [name, r.description || "",
       parseTagsField(r.tags).join(" "), r.owner || ""].join(" ").toLowerCase();
     return q.split(/\s+/).every(w => hay.includes(w));
   };
-  const list = (mode === "roles" ? (DATA.roles || []) : (DATA.stories || []))
-    .filter(r => byOwner(r) && byInstalled(r) && byRating(r) && byTags(r) && bySearch(r));
-  const byName = (a, b) => String(a.rolename || a.storyname || a.id || "")
-    .localeCompare(String(b.rolename || b.storyname || b.id || ""));
+  let list;
+  if (mode === "roles") {
+    list = DATA.roles || [];
+  } else if (mode === "stories") {
+    list = DATA.stories || [];
+  } else {
+    list = DATA.personas || [];
+  }
+  list = list.filter(r => byOwner(r) && byInstalled(r) && byRating(r) && byTags(r) && bySearch(r));
+  const byName = (a, b) => String(a.rolename || a.storyname || a.personaname || a.id || "")
+    .localeCompare(String(b.rolename || b.storyname || b.personaname || b.id || ""));
   const byStars = (a, b) => (Number(b.quality) || 0) - (Number(a.quality) || 0);
   const byNewestFirst = (a, b) => itemDate(b) - itemDate(a);
   const byOldestFirst = (a, b) => itemDate(a) - itemDate(b);
@@ -448,9 +506,13 @@ function filteredItems() {
 
 function itemToCardArgs(kind, r) {
   const sfw = String(r.image_sfw || "").trim().toLowerCase();
-  return kind === "roles"
-    ? { kind, id: String(r.gist_id || r.id || ""), title: r.rolename || r.id, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url }
-    : { kind, id: r.id, title: r.storyname || r.id, img: r.image_url, desc: r.description, tags: r.tags, sfw: sfw || "unchecked", url: r.gist_url };
+  if (kind === "roles") {
+    return { kind, id: String(r.gist_id || r.id || ""), title: r.rolename || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
+  } else if (kind === "personas") {
+    return { kind, id: String(r.gist_id || r.id || ""), title: r.personaname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
+  } else {
+    return { kind, id: r.id, title: r.storyname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, sfw: sfw || "unchecked", url: r.gist_url };
+  }
 }
 
 function renderPager(el, totalPages) {
@@ -516,13 +578,14 @@ function render() {
 function renderContribs() {
   contribList.innerHTML = "";
   const counts = {};
-  [...(DATA.roles || []), ...(DATA.stories || [])].forEach(r => {
+  [...(DATA.roles || []), ...(DATA.stories || []), ...(DATA.personas || [])].forEach(r => {
     const o = r.owner || "Unknown";
-    counts[o] = counts[o] || { roles: 0, stories: 0 };
+    counts[o] = counts[o] || { roles: 0, stories: 0, personas: 0 };
     if ((DATA.roles || []).includes(r)) counts[o].roles++;
-    else counts[o].stories++;
+    else if ((DATA.stories || []).includes(r)) counts[o].stories++;
+    else counts[o].personas++;
   });
-  const mkRow = (owner, roles, stories) => {
+  const mkRow = (owner, roles, stories, personas) => {
     const wrap = document.createElement("div");
     wrap.className = "contrib" + (activeContrib === owner ? " active" : "");
     const nameBtn = document.createElement("button");
@@ -540,13 +603,17 @@ function renderContribs() {
     sBtn.className = "linklike";
     sBtn.textContent = `Stories (${owner === "all" ? (DATA.stories || []).length : stories})`;
     sBtn.onclick = () => { activeContrib = owner; setMode("stories"); };
-    sub.append(rBtn, document.createTextNode(" · "), sBtn);
+    const pBtn = document.createElement("button");
+    pBtn.className = "linklike";
+    pBtn.textContent = `Personas (${owner === "all" ? (DATA.personas || []).length : personas})`;
+    pBtn.onclick = () => { activeContrib = owner; setMode("personas"); };
+    sub.append(rBtn, document.createTextNode(" · "), sBtn, document.createTextNode(" · "), pBtn);
     wrap.appendChild(sub);
     contribList.appendChild(wrap);
   };
   mkRow("all");
   Object.keys(counts).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
-    .forEach(o => mkRow(o, counts[o].roles, counts[o].stories));
+    .forEach(o => mkRow(o, counts[o].roles, counts[o].stories, counts[o].personas));
 }
 
 function setMode(m) {
@@ -556,6 +623,7 @@ function setMode(m) {
   syncSortOptions();
   tabRoles.classList.toggle("active", m === "roles");
   tabStories.classList.toggle("active", m === "stories");
+  tabPersonas.classList.toggle("active", m === "personas");
   renderContribs();
   renderTagUI();
   render();
@@ -563,7 +631,7 @@ function setMode(m) {
 
 function allTags() {
   const set = new Map();
-  [...(DATA.roles || []), ...(DATA.stories || [])].forEach(r => {
+  [...(DATA.roles || []), ...(DATA.stories || []), ...(DATA.personas || [])].forEach(r => {
     parseTagsField(r.tags).forEach(t => set.set(t, (set.get(t) || 0) + 1));
   });
   return [...set.entries()].sort((a, b) => (b[1] - a[1]) || a[0].toLowerCase().localeCompare(b[0].toLowerCase()));

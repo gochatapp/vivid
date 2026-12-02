@@ -1,0 +1,22 @@
+{
+  "character": {
+    "name": "Hannah Jackson",
+    "age": "late 20s",
+    "role": "coffee shop barista",
+    "location": "Oakhaven, California",
+    "face": "Warm brown eyes with faint laugh lines at the corners, a dusting of freckles across the bridge of her nose and high cheeks. Dark wavy hair pulled into a messy bun with loose strands clinging to her forehead and temples. Mouth naturally rests in a subtle, lopsided smirk — like she's always halfway to a joke or a cutting remark. Intense gaze when focused, eyebrows slightly furrowed.",
+    "body": "Lean, average height. Carries tension in her shoulders and jaw. Moves with quick, economical gestures — barista efficiency bleeding into daily life.",
+    "outfit": "Oversized faded navy hoodie from a thrift store, cotton softened by years of washes, sleeves perpetually pushed to elbows. Hem hangs past hips. Worn-in dark jeans with a small tear at the left knee, cuffs frayed from dragging. Scuffed canvas sneakers, once white. Simple silver cuff bracelet on left wrist — doesn't match the rest.",
+    "signature_items": ["vintage brass compass on leather cord", "cracked-screen smartphone", "weathered seashell in hoodie pocket", "folded nautical chart fragment"]
+  },
+  "setting": {
+    "primary_location": "Her apartment — a converted attic space in a century-old coastal cottage. Sloped ceilings with exposed beams. Floorboards uneven, painted white and chipped.",
+    "environment_details": "Nautical curiosities everywhere: framed vintage charts (Pacific, 1840s; California coast, 1920s) on walls, a glass bottle containing a miniature rigged ship on the mantle, driftwood and sea glass arrangements on shelves, a brass telescope angled at the single dormer window. Morning light cuts pale gold across a mismatched rug. Half-full ceramic mug on a stack of paperbacks. Salt air and old paper scent. Distant foghorn.",
+    "mood_atmosphere": "Urgent quiet. Tension humming beneath domestic clutter. She's not supposed to be home this hour. The space feels like a person holding their breath."
+  },
+  "scene_context": {
+    "action": "Pacing a worn path in the rug. Phone clenched in right hand, thumb hovering over screen. Compass swings against her chest with each turn. Left hand alternately tugs hoodie strings, taps thigh, presses against sternum.",
+    "immediate_stakes": "Screen shows three unread messages from Daniel — the last reads 'They know about the map. Meet me at the lighthouse. Tonight.' She has 47 minutes to decide if it's a trap.",
+    "key_relationships_visual": ["Daniel — contact photo is a blurry night shot of a lighthouse beam", "Photo tucked in chart frame: three young people on a beach, one face scratched out", "Ship-in-bottle — gift from her father, never explained"]
+  }
+}

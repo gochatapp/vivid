@@ -584,6 +584,9 @@ class BotInstance:
             self.backup_current_history(reason=f"switch_role:{new_role}")
 
         tracker.claim_chat(new_role, self.name)
+        # A chat role and a story are mutually exclusive, so switching to a role
+        # must hand back the story lock this bot may still be holding.
+        tracker.release_story(self.name)
         self.current_role = new_role
 
         self.load_role_context_and_status(new_role, backup=same_subject)
@@ -618,6 +621,8 @@ class BotInstance:
             self.backup_current_history(reason=f"switch_story:{new_story}")
 
         tracker.claim_story(new_story, self.name)
+        # Symmetric to switch_role(): entering story mode frees the chat role.
+        tracker.release_chat(self.name)
         self.active_story = new_story
         self.active_characters = []
         self.active_scenes = []

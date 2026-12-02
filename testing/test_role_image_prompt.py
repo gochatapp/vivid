@@ -192,6 +192,36 @@ async def run():
             check("fallback is smiling", "smile" in fallback)
             check("fallback matches personality", "personality" in fallback)
 
+            # --- Collapsed one-line markers (the delimiter bug) ------------
+            print("\nPOST /api/create_role_stream (collapsed === markers)")
+            fake.reply = (
+                "=== ROLE === Lucifer is a fallen angel. "
+                "=== FILENAME === Lucifer_Brightstart "
+                "=== IMAGE PROMPT === a winged angel in a dark cathedral "
+                "=== SUMMARY === A brooding fallen angel with silver wings."
+            )
+            resp = await request_role(client, "a fallen angel")
+            check("status 200", resp.status == 200, f"got {resp.status}")
+            events = sse_events(await resp.text())
+            filename_events = [e for e in events if e.get("step") == "filename"]
+            image_events = [e for e in events if e.get("step") == "image"]
+            summary_events = [e for e in events if e.get("step") == "summary"]
+            check("collapsed filename parsed",
+                  bool(filename_events) and
+                  filename_events[0].get("filename") ==
+                  "GOCHATAPPROLETAG_Lucifer_Brightstart.txt",
+                  events)
+            check("collapsed image prompt parsed",
+                  bool(image_events) and
+                  image_events[0].get("image_description") ==
+                  "a winged angel in a dark cathedral",
+                  events)
+            check("collapsed summary has no markers",
+                  bool(summary_events) and
+                  summary_events[0].get("summary") ==
+                  "A brooding fallen angel with silver wings.",
+                  events)
+
             # --- Opening scene AI enhancement ------------------------------
             print("\nPOST /api/create_role_stream (opening scene enhancement)")
             opening_scene = "Mara waits at the station during a thunderstorm."

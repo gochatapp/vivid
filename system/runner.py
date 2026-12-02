@@ -6,14 +6,15 @@ This replaces the main() function in vivid.py.
 import os
 import sys
 import asyncio
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .config import (
     CONFIG,
-    SETTINGS_DIR,
+    CHAT_ROLES_DIR,
+    STORIES_DIR,
     initialize_providers,
 )
-from .tracker import BotUsageTracker
+from .tracker import BotUsageTracker, tracker
 from .bot_instance import BotInstance, BOT_INSTANCES, BOT_INSTANCES_BY_ID, BOT_INSTANCES_BY_TOKEN
 from .handlers import setup_handlers
 from .web_server import create_web_app
@@ -22,8 +23,10 @@ from telegram.ext import Application
 WEB_PORT = int(os.environ.get("VIVID_WEB_PORT", "8080"))
 SETUP_URL = f"http://localhost:{WEB_PORT}/setup"
 
-# Shared by every bot; assigned once the event loop owns the bots.
-_active_tracker: Optional[BotUsageTracker] = None
+# The one tracker every module shares. ``bot_instance.py`` and ``handlers.py``
+# import this same object from ``.tracker``, so loading it here (once) is what
+# makes ``settings/bot_assignments.json`` authoritative for the whole process.
+_tracker_loaded = False
 
 
 def _configured_tokens() -> Dict[str, str]:
@@ -42,6 +45,64 @@ def _configured_tokens() -> Dict[str, str]:
         for name, token in tokens.items()
         if token and not str(token).startswith("your-")
     }
+
+
+def _known_roles() -> set:
+    """Role names on disk, excluding the ``+opening_scene.txt`` sidecars."""
+    return {
+        path.stem
+        for path in CHAT_ROLES_DIR.glob("*.txt")
+        if not path.name.endswith("+opening_scene.txt")
+    }
+
+
+def _known_stories() -> set:
+    """Story container names on disk."""
+    if not STORIES_DIR.exists():
+        return set()
+    return {path.name for path in STORIES_DIR.iterdir() if path.is_dir()}
+
+
+def _shared_tracker() -> BotUsageTracker:
+    """Return the loaded tracker every bot uses, loading it exactly once.
+
+    Pruning here (before any bot claims anything) removes assignments whose
+    owner bot or role/story no longer exists, so they cannot block the bots
+    that are about to start.
+    """
+    global _tracker_loaded
+    if not _tracker_loaded:
+        tracker.load()
+        removed = tracker.prune(
+            known_bots=set(_configured_tokens()),
+            known_roles=_known_roles(),
+            known_stories=_known_stories(),
+        )
+        if removed:
+            print(f"🧹 Pruned {removed} stale bot assignment(s) from bot_assignments.json")
+        _tracker_loaded = True
+    return tracker
+
+
+def _live_assignments() -> Tuple[Dict[str, str], Dict[str, str]]:
+    """``({role: bot}, {story: bot})`` for the bots actually running right now."""
+    return (
+        {
+            bot.current_role: bot.name
+            for bot in BOT_INSTANCES.values()
+            if bot.current_mode == "chat" and bot.current_role
+        },
+        {
+            bot.active_story: bot.name
+            for bot in BOT_INSTANCES.values()
+            if bot.current_mode == "story" and bot.active_story
+        },
+    )
+
+
+def _rebuild_assignments(usage_tracker: BotUsageTracker) -> None:
+    """Rewrite the assignment map from the live bots (the file is only a cache)."""
+    usage_tracker.rebuild(*_live_assignments())
 
 
 def build_bot(name: str, token: str) -> BotInstance:
@@ -86,6 +147,9 @@ async def stop_bot(bot: BotInstance) -> None:
     except Exception as e:
         print(f"Error stopping bot {bot.name}: {e}")
 
+    # A stopped bot must not keep its role/story locked for the other bots.
+    tracker.release_all(bot.name)
+
     BOT_INSTANCES.pop(bot.name, None)
     BOT_INSTANCES_BY_TOKEN.pop(bot.token, None)
     for bot_id, known in list(BOT_INSTANCES_BY_ID.items()):
@@ -100,11 +164,7 @@ async def sync_bots_with_config() -> Dict[str, List[str]]:
     Called after /api/config saves, so a first-run install can go from an empty
     config to a live bot without restarting the process.
     """
-    global _active_tracker
-    if _active_tracker is None:
-        _active_tracker = BotUsageTracker(SETTINGS_DIR / "bot_assignments.json")
-        _active_tracker.load()
-
+    usage_tracker = _shared_tracker()
     desired = _configured_tokens()
     result: Dict[str, List[str]] = {"started": [], "stopped": [], "errors": []}
 
@@ -123,7 +183,7 @@ async def sync_bots_with_config() -> Dict[str, List[str]]:
         bot = None
         try:
             bot = build_bot(name, token)
-            await asyncio.wait_for(start_bot(bot, _active_tracker), timeout=30)
+            await asyncio.wait_for(start_bot(bot, usage_tracker), timeout=30)
             result["started"].append(name)
         except Exception as e:
             if bot is not None:
@@ -131,19 +191,27 @@ async def sync_bots_with_config() -> Dict[str, List[str]]:
             result["errors"].append(f"{name}: {e}")
             print(f"❌ Failed to start bot '{name}': {e}")
 
+    # Startup from the setup page follows the same rule as run_all_bots(): the
+    # running bots, not the file, decide who owns what.
+    _rebuild_assignments(usage_tracker)
+
     return result
 
 
 async def run_all_bots(bot_instances: List[BotInstance], web_app=None):
     """Start the web server first, then start polling for every configured bot."""
-    global _active_tracker
-
     # Initialize providers first
     initialize_providers()
 
-    # Load tracker
-    _active_tracker = BotUsageTracker(SETTINGS_DIR / "bot_assignments.json")
-    _active_tracker.load()
+    # One loaded tracker for the whole process: bot_instance.py / handlers.py
+    # import this exact object, so this is what makes the saved assignments real.
+    usage_tracker = _shared_tracker()
+
+    # Nothing is running yet, so every entry in the file belongs to a previous
+    # process. Clearing it means a bot cannot fall back to a different role just
+    # because a dead claim still pointed at its preferred one; claims are rebuilt
+    # by init_state() as each bot starts and normalised again below.
+    usage_tracker.rebuild({}, {})
 
     # Start the web server first: on a fresh install (no bots configured yet)
     # the setup page is exactly what the user needs to reach.
@@ -153,16 +221,36 @@ async def run_all_bots(bot_instances: List[BotInstance], web_app=None):
         web_runner = web.AppRunner(web_app)
         await web_runner.setup()
         site = web.TCPSite(web_runner, "0.0.0.0", WEB_PORT)
-        await site.start()
+        try:
+            await site.start()
+        except OSError as e:
+            # Port already in use: almost always a previous instance of the bot
+            # is still running (in another window, or a leftover background
+            # process). Give a clear message instead of a raw traceback.
+            port_in_use = getattr(e, "winerror", None) == 10048 or e.errno in (98, 10048)
+            if not port_in_use:
+                raise
+            await web_runner.cleanup()
+            print(
+                f"❌ Port {WEB_PORT} is already in use.\n"
+                f"   Another instance of the bot is probably still running.\n"
+                f"   Close it (or end the leftover python.exe process) and try again.\n"
+                f"   Or run on a different port, e.g.:  set VIVID_WEB_PORT=8090"
+            )
+            return
         print(f"🌐 Web server started on http://0.0.0.0:{WEB_PORT}")
         print(f"🛠️  Setup / config editor: {SETUP_URL}")
 
     for bot in bot_instances:
         try:
-            await start_bot(bot, _active_tracker)
+            await start_bot(bot, usage_tracker)
         except Exception as e:
             print(f"❌ Failed to start bot '{bot.name}': {e}")
             await stop_bot(bot)
+
+    # Every bot has just claimed its real role/story in init_state(), so the live
+    # state wins over the file and the map stays truthful after partial failures.
+    _rebuild_assignments(usage_tracker)
 
     if bot_instances:
         print(f"✅ {len(bot_instances)} bot(s) configured and listening!")

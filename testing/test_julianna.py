@@ -12,7 +12,7 @@ import shutil
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from vivid import _install_role_from_gist, CHAT_ROLES_DIR
+from system import _install_role_from_gist, CHAT_ROLES_DIR
 
 
 class MockStatusMessage:

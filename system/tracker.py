@@ -72,6 +72,56 @@ class BotUsageTracker:
         self.release_chat(bot_name)
         self.release_story(bot_name)
 
+    def prune(self, known_bots=None, known_roles=None, known_stories=None) -> int:
+        """Drops claims no running bot could possibly own anymore.
+
+        Called once at startup, right after ``load()``: an entry whose owner is
+        no longer in ``TELEGRAM_TOKENS`` (or whose role/story was deleted from
+        disk) can never be released by its owner, so it would otherwise block
+        every other bot forever with a phantom "(in use by ...)" lock.
+        Pass ``None`` to skip that particular check. Returns how many entries
+        were removed.
+        """
+        removed = 0
+
+        for chat_name, bot_name in list(self.active_chats.items()):
+            if known_bots is not None and bot_name not in known_bots:
+                del self.active_chats[chat_name]
+                removed += 1
+            elif known_roles is not None and chat_name not in known_roles:
+                del self.active_chats[chat_name]
+                removed += 1
+
+        for story_name, bot_name in list(self.active_stories.items()):
+            if known_bots is not None and bot_name not in known_bots:
+                del self.active_stories[story_name]
+                removed += 1
+            elif known_stories is not None and story_name not in known_stories:
+                del self.active_stories[story_name]
+                removed += 1
+
+        if removed:
+            self.save()
+        return removed
+
+    def rebuild(self, active_chats: Optional[Dict[str, str]] = None,
+                active_stories: Optional[Dict[str, str]] = None) -> None:
+        """Replaces the assignment map with the live state of the running bots.
+
+        This map is only a cache of ``BotInstance.current_role`` /
+        ``active_story``. Rebuilding it once every bot has claimed its real
+        role/story drops entries nothing holds anymore (the usual cause of a
+        stale "(in use by Chat 1)" marker), while keeping the one-bot-per-role
+        rule for the bots that are actually running.
+        """
+        self.active_chats = {
+            name: bot for name, bot in (active_chats or {}).items() if name and bot
+        }
+        self.active_stories = {
+            name: bot for name, bot in (active_stories or {}).items() if name and bot
+        }
+        self.save()
+
     def save(self):
         try:
             data = {

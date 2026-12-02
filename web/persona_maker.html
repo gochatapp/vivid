@@ -45,37 +45,52 @@
       margin-top: 8px; 
     }
 
-    #historyList { 
-      font-size: 12px; 
-      color: #94a3b8; 
-      max-height: 140px; 
-      overflow-y: auto; 
-      background: #090d14; 
-      border: 1px solid #1e293b; 
-      border-radius: 8px; 
-      padding: 8px; 
-    }
-    #historyList .histItem { 
-      padding: 6px 8px; 
-      border-bottom: 1px solid #1e293b; 
-      cursor: pointer; 
-      border-radius: 4px;
-      transition: background 0.15s;
-    }
-    #historyList .histItem:hover { 
-      color: #818cf8; 
-      background: #1e293b; 
-    }
-    #historyList .histItem.active {
-      background: #1e1b4b;
-      color: #a5b4fc;
-      font-weight: 600;
-    }
-    #historyList .histItem:last-child { border-bottom: none; }
-    #historyList.empty { font-style: italic; color: #64748b; padding: 6px; }
+    /* Persona & Template Setup collapses from its header button and starts
+       collapsed: the setup fields only change once per persona, so the page
+       opens on the editor instead of a wall of selects. Keeping it a plain
+       button leaves the single collapsible element to the LLM card. */
+    #setupToggle .fa-chevron-down { transition: transform 0.2s ease; }
+    #setupToggle.collapsed .fa-chevron-down { transform: rotate(-90deg); }
 
     #imgPreviewWrap { display: none; }
     #imgPreviewWrap.show { display: block; }
+
+    /* Read-only outputs (image prompt, summary) in "Persona to be Saved". Same
+       colours, border and radius as the textareas, but the box grows with the
+       text instead of scrolling, and an empty box shows its placeholder. */
+    .labelBox {
+      background-color: #0b1017;
+      border: 1px solid #1e293b;
+      color: #f1f5f9;
+      border-radius: 0.75rem;
+      padding: 0.5rem 0.75rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      min-height: 56px;
+    }
+    .labelBox:empty::before { content: attr(data-placeholder); color: #64748b; }
+    .labelBox--desc { font-size: 0.875rem; }
+    /* The persona description is the one generated field the user may edit
+       before saving, so it is a textarea that grows with its text (no inner
+       scrollbar) instead of a read-only label. */
+    #personaDescOut {
+      display: block;
+      width: 100%;
+      min-height: 180px;
+      resize: none;
+      overflow: hidden;
+      white-space: pre-wrap;
+    }
+    #personaDescOut:focus {
+      outline: 2px solid rgba(99, 102, 241, 0.5);
+      outline-offset: 1px;
+    }
+
+    /* Save buttons stay disabled until a Persona Name and a portrait image are set. */
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
 
     /* Collapsible LLM Configuration card (mirrors role_maker.html) */
     details > summary {
@@ -115,9 +130,6 @@
     
     <div class="topNav hidden"><a href="index.html">&larr; Home</a></div>
 
-    <!-- Status Banner / Notifications -->
-    <div id="status" style="display:none" class="mb-4 px-4 py-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs font-medium transition-all flex items-center gap-2"></div>
-
     <div class="grid grid-cols-1 gap-6 items-start">
       
       <div class="space-y-5">
@@ -150,33 +162,26 @@
         </details>
 
 
-        <!-- Persona & Template Selection Card -->
+        <!-- Persona & Template Setup (collapsible via header button, starts collapsed) -->
         <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl">
-          <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-400 mb-4 flex items-center gap-2">
+          <button id="setupToggle" type="button" aria-controls="setupContent" aria-expanded="false" class="collapsed w-full flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-400 cursor-pointer select-none">
             <i class="fa-solid fa-user-gear"></i> 2. Persona &amp; Template Setup
-          </h2>
+            <i class="fa-solid fa-chevron-down ml-auto text-slate-500" aria-hidden="true"></i>
+          </button>
 
-          <div class="space-y-4">
-            <!-- Persona Selector & Name -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div class="outRow flex flex-col gap-1.5">
-                <label for="personaSelect" class="text-xs font-semibold text-slate-300">Select Persona</label>
-                <select id="personaSelect" class="w-full rounded-xl px-3 py-2 text-sm">
-                  <option value="">Select or create a persona...</option>
-                </select>
-                <div class="hint text-[11px] text-slate-500">Load existing or type new name below.</div>
-              </div>
-
-              <div class="outRow flex flex-col gap-1.5">
-                <label for="personaName" class="text-xs font-semibold text-slate-300">Persona Name</label>
-                <input id="personaName" type="text" placeholder="e.g. Aiko, Assistant" class="w-full rounded-xl px-3 py-2 text-sm" />
-                <div class="hint text-[11px] text-slate-500">Saved as: <code>chats/personas/&lt;name&gt;.txt</code></div>
-              </div>
+          <div id="setupContent" class="hidden space-y-4 pt-4">
+            <!-- Persona Selector -->
+            <div class="outRow flex flex-col gap-1.5">
+              <label for="personaSelect" class="text-xs font-semibold text-slate-300">Select Persona</label>
+              <select id="personaSelect" class="w-full rounded-xl px-3 py-2 text-sm">
+                <option value="">Select or create a persona...</option>
+              </select>
+              <div class="hint text-[11px] text-slate-500">Load an existing persona to edit it, or start fresh in Persona User Edit below. Only personas saved on this computer are listed - published copies carrying a gist id are hidden.</div>
             </div>
 
             <!-- Template Selector -->
             <div class="outRow flex flex-col gap-1.5 border-t border-slate-800/60 pt-3">
-              <label for="tplSelect" class="text-xs font-semibold text-slate-300">Role Template</label>
+              <label for="tplSelect" class="text-xs font-semibold text-slate-300">Persona Template</label>
               <div class="flex gap-2">
                 <select id="tplSelect" class="flex-1 rounded-xl px-3 py-2 text-sm">
                   <option value="">No template</option>
@@ -184,54 +189,53 @@
                 <button id="tplPreviewBtn" class="copyBtn px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700/60 rounded-xl text-xs font-medium transition" type="button">
                   <i class="fa-regular fa-eye"></i> Preview
                 </button>
-                <button id="tplUseBtn" class="copyBtn px-3 py-2 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/40 rounded-xl text-xs font-medium transition" type="button">
-                  <i class="fa-solid fa-file-import"></i> Use
-                </button>
               </div>
               <div id="tplPreview"></div>
             </div>
           </div>
         </div>
 
-        <!-- Description & LLM Enhancer Card -->
+        <!-- Card 3: the user's rough idea. AI Enhance reads this box and fills
+             the outputs in the "Persona to be Saved" card below. -->
         <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
-          <div class="flex items-center justify-between">
-            <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
-              <i class="fa-solid fa-feather"></i> 3. Persona Description &amp; AI Tools
-            </h2>
-          </div>
+          <h2 class="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center gap-2">
+            <i class="fa-solid fa-pen-to-square"></i> 3. Persona User Edit
+          </h2>
 
-          <!-- Persona Description Textarea -->
           <div class="outRow flex flex-col gap-1.5">
             <label for="personaDesc" class="text-xs font-semibold text-slate-300">Persona Description</label>
-            <textarea id="personaDesc" placeholder="Describe the persona in plain words..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[180px] font-mono"></textarea>
+            <textarea id="personaDesc" rows="6" placeholder="Describe the persona in plain words, then press AI Enhance to send it to the LLM..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[150px] font-mono"></textarea>
+            <div class="hint text-[11px] text-slate-500">Your starting idea. AI Enhance leaves this box alone and fills the finished persona, image prompt and 50-word summary in section 4 - press it again after editing. The persona description in section 4 is editable, so you can tune the saved text by hand.</div>
           </div>
 
-          <!-- Primary Actions Toolbar (acts on the description above) -->
           <div class="btnRow flex flex-wrap gap-2.5">
             <button id="enhanceBtn" type="button" class="flex-1 min-w-[130px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/10 transition flex items-center justify-center gap-2 disabled:opacity-50">
               <i class="fa-solid fa-wand-magic-sparkles"></i> AI Enhance
             </button>
-
             <button id="undoBtn" type="button" class="py-2.5 px-4 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 font-medium text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-40">
               <i class="fa-solid fa-rotate-left"></i> Undo
             </button>
             <button id="clearBtn" type="button" class="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-xs transition flex items-center justify-center gap-1.5">
-              <i class="fa-solid fa-trash-can"></i> Clear
+              <i class="fa-solid fa-trash-can"></i> Clear all
             </button>
           </div>
+        </div>
 
-          <!-- 50-word Summary -->
-          <div class="outRow flex flex-col gap-1.5">
-            <label for="personaSummary" class="text-xs font-semibold text-slate-300">50-word Summary (for gist description)</label>
-            <textarea id="personaSummary" placeholder="Enter a 50-word summary (optional - will be auto-generated from description if AI enhanced)" class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[100px] font-mono"></textarea>
-            <p class="hint text-[10px] text-slate-500">Used as the gist description when saving to GitHub Gist. Keep it under 50 words.</p>
-          </div>
+        <!-- Status Banner / Notifications: sits between the edit card and the
+             review card, where AI Enhance / save results are read. -->
+        <div id="status" style="display:none" class="px-4 py-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 text-xs font-medium transition-all flex items-center gap-2"></div>
 
-          <!-- Save Actions: each button saves the persona immediately with its modality -->
-          <div class="outRow flex flex-col gap-1.5">
-            <label class="text-xs font-semibold text-slate-300">Save & Publish</label>
-            <div class="flex flex-wrap gap-2">
+        <!-- Card 4: review what will be saved. The name and the persona
+             description stay editable; the image prompt and summary are
+             read-only labels, with a single "Copy Prompt" button. -->
+        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2">
+            <i class="fa-solid fa-id-card"></i> 4. Persona to be Saved
+          </h2>
+
+          <!-- Save & Publish (review the card, then save) -->
+          <div class="space-y-2">
+            <div class="btnRow flex flex-wrap gap-2.5">
               <button id="saveLocalBtn" type="button" class="flex-1 min-w-[120px] py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-200 font-medium text-sm transition flex items-center justify-center gap-2" title="Save locally only (chats/personas/)">
                 <i class="fa-solid fa-hard-drive"></i> Save Local
               </button>
@@ -243,109 +247,85 @@
                 <i class="fa-solid fa-cloud-arrow-up"></i> Save Both
               </button>
             </div>
-            <p class="hint text-[10px] text-slate-500">Click any button to save immediately. Online publishing needs a GitHub token in <a href="/setup" class="text-indigo-400 hover:underline">Setup</a>.</p>
-          </div>
-        </div>
-
-      </div>
-
-<div class="space-y-5">
-        
-        <!-- Image Generator Prompt Card -->
-        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
-          <div class="flex items-center justify-between border-b border-slate-800/80 pb-3">
-            <h2 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
-              <i class="fa-regular fa-image"></i> 4. Image Prompt &amp; Media
-            </h2>
-            <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="personaImageDesc" type="button">
-              <i class="fa-regular fa-copy"></i> Copy
-            </button>
+            <p class="hint text-xs leading-relaxed text-slate-400">Saves immediately and clears the form. All three buttons stay disabled until a Persona Name is entered below and the portrait image is pasted above. Online publishing needs a GitHub token in <a href="/setup" class="text-indigo-400 hover:underline">Setup</a>. A "both" save names the local files <code>name!gistid.txt</code> / <code>name!gistid.jpg</code>.</p>
           </div>
 
-          <div class="hint text-xs text-slate-400 leading-relaxed bg-slate-900/40 p-3 rounded-xl border border-slate-800/50">
-            Generate image at <a href="https://perchance.org/ai-text-to-image-generator" target="_blank" rel="noopener" class="text-indigo-400 hover:underline font-medium">perchance.org/ai-text-to-image-generator</a>. <br/>Use <b>Drawn Anime</b>, Shape: <b>Square</b>.
-          </div>
-
-          <!-- Image look: a plain description otherwise renders as a plain portrait.
-               "Attractive" / "Alluring" ask for flattering styling while staying SFW
-               so Perchance's anime filter accepts the prompt. -->
-          <div class="flex items-center justify-between gap-3 text-xs text-slate-400 bg-[#0b1017] p-2.5 rounded-xl border border-slate-800/80">
-            <label for="imageLook" class="flex items-center gap-1.5 font-medium">
-              <i class="fa-solid fa-wand-magic-sparkles text-indigo-400"></i> Image look
-            </label>
-            <select id="imageLook" class="rounded-lg px-2.5 py-1.5 text-xs" title="Flattering style added to the image prompt. Re-Enhance to apply it.">
-              <option value="plain">As written</option>
-              <option value="attractive">Attractive</option>
-              <option value="sultry">Alluring</option>
-            </select>
-          </div>
-
-          <div class="outRow flex flex-col gap-1.5">
-            <label for="personaImageDesc" class="text-xs font-semibold text-slate-300">Perchance Prompt Output</label>
-            <textarea id="personaImageDesc" rows="3" placeholder="Image prompt appears here..." class="w-full rounded-xl px-3 py-2 text-xs font-mono leading-relaxed"></textarea>
-          </div>
-
-          <!-- Image Tools & Dimensions Controls -->
-          <div id="imgTools" class="flex flex-wrap items-center gap-2 pt-1">
-            <button id="pasteImgBtn" class="imgBtn primary flex-1 min-w-[100px] py-2 px-3 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 rounded-xl text-xs font-semibold transition flex items-center justify-center gap-1.5" type="button">
-              <i class="fa-solid fa-paste"></i> Paste Image
-            </button>
-            <button id="uploadImgBtn" class="imgBtn py-2 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 rounded-xl text-xs font-medium transition flex items-center justify-center gap-1.5" type="button">
-              <i class="fa-solid fa-upload"></i> Upload
-            </button>
-            <input id="uploadImgInput" type="file" accept="image/*" hidden />
-            
-            <button id="clearImgBtn" class="imgBtn py-2 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-400 hover:text-red-400 rounded-xl text-xs font-medium transition" type="button">
-              Clear
-            </button>
-          </div>
-
-          <!-- Image Dimension Settings -->
-          <div class="flex items-center justify-between text-xs text-slate-400 bg-[#0b1017] p-2.5 rounded-xl border border-slate-800/80">
-            <span id="imgSizeWrap" class="flex items-center gap-1.5 font-medium">
-              Resize: 
-              <input id="imgW" type="number" value="450" min="16" max="4096" class="w-14 text-center rounded-md px-1 py-0.5 text-xs font-mono" />
-              x
-              <input id="imgH" type="number" value="450" min="16" max="4096" class="w-14 text-center rounded-md px-1 py-0.5 text-xs font-mono" />
-              px
-            </span>
-          </div>
-
-          <!-- Image Preview Display -->
-          <div id="imgPreviewWrap" class="space-y-2 pt-2">
-            <div class="relative rounded-xl overflow-hidden border border-slate-700/80 bg-black/40 group">
-              <img id="imgPreview" alt="Resized image preview" class="w-full h-auto max-h-[260px] object-contain mx-auto" />
+          <!-- Image -->
+          <div class="space-y-2">
+            <div class="border-b border-slate-800/80 pb-1.5">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
+                <i class="fa-regular fa-image"></i> Image
+              </h3>
             </div>
-            <div id="imgMeta" class="text-[11px] text-slate-400 font-mono bg-slate-900/60 p-2 rounded-lg border border-slate-800/80"></div>
+
+            <div class="hint text-xs text-slate-400 leading-relaxed bg-slate-900/40 p-2.5 rounded-xl border border-slate-800/50">
+              Generate image at <a href="https://perchance.org/ai-text-to-image-generator" target="_blank" rel="noopener" class="text-indigo-400 hover:underline font-medium">perchance.org/ai-text-to-image-generator</a>.<br/>
+              <b>Set Shape: Square.</b> Use only <b>Art Style: Painted Anime, Anime, Drawn Anime, Cute Anime, Soft Anime, Vintage Anime, Neon Vintage Anime or Manga</b>. Any other image styles may have the Persona <b>REJECTED!</b>
+            </div>
+
+            <div class="outRow flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-xs font-semibold text-slate-300">Perchance Prompt</div>
+                <button class="copyBtn px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 rounded-lg text-xs font-medium transition flex items-center gap-1" data-copy="personaImageDesc" type="button">
+                  <i class="fa-regular fa-copy"></i> Copy Prompt
+                </button>
+              </div>
+              <div id="personaImageDesc" class="labelBox" data-placeholder="Image prompt appears here..."></div>
+            </div>
+
+            <div id="imgPreviewWrap" class="space-y-2 pt-2">
+              <div class="relative rounded-xl overflow-hidden border border-slate-700/80 bg-black/40 group">
+                <img id="imgPreview" alt="450x450 image preview" class="w-full h-auto max-h-[260px] object-contain mx-auto" />
+              </div>
+              <div id="imgMeta" class="text-[11px] text-slate-400 font-mono bg-slate-900/60 p-2 rounded-lg border border-slate-800/80"></div>
+            </div>
+
+            <div id="imgStatus" class="hint text-xs text-slate-500">
+              Copy an image from Perchance and press Ctrl+V here — it is resized to 450&times;450 automatically. The portrait is required: the save buttons stay disabled until this image and the Persona Name below are both set.
+            </div>
           </div>
 
-          <div id="imgStatus" class="hint text-xs text-slate-500">
-            Paste (Ctrl+V / button) or Upload a Perchance image — it will be resized automatically.
+          <!-- Persona Name (the only editable field in this card) -->
+          <div class="outRow flex flex-col gap-1.5 border-t border-slate-800/60 pt-4">
+            <label for="personaName" class="text-xs font-semibold text-slate-300">Persona Name</label>
+            <input id="personaName" type="text" placeholder="e.g. Aiko, Assistant" class="w-full rounded-xl px-3 py-2 text-sm" />
+            <div class="hint text-xs leading-relaxed text-slate-400">Required - a persona cannot be saved or published without a name, and a pasted portrait image is required too. AI Enhance suggests a name when this box is empty.</div>
+          </div>
+
+          <!-- 50-word Summary -->
+          <div class="outRow flex flex-col gap-1.5">
+            <div class="text-xs font-semibold text-slate-300">50-word Summary</div>
+            <div id="personaSummary" class="labelBox" data-placeholder="Generated by AI Enhance..."></div>
+          </div>
+
+          <!-- Persona Description: AI Enhance fills it, and the user may edit it
+               before saving - this text is what gets saved as the persona. -->
+          <div class="outRow flex flex-col gap-1.5 border-t border-slate-800/60 pt-4">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-slate-300">Persona Description</span>
+              <span class="text-[11px] text-slate-500 flex items-center gap-1"><i class="fa-solid fa-pen-to-square"></i> editable</span>
+            </div>
+            <textarea id="personaDescOut" rows="8" placeholder="Press AI Enhance to build the persona description, or type your own..." class="labelBox labelBox--desc" aria-label="Persona description (editable)"></textarea>
+            <div class="hint text-xs leading-relaxed text-slate-400">Generated by AI Enhance - edit it freely before saving. This is the text stored as the persona (<code>name.txt</code>) and published to the gist.</div>
           </div>
         </div>
 
-        <!-- History Card -->
-        <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
-          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-            <i class="fa-solid fa-clock-rotate-left"></i> Edit History (Last 10)
-          </h2>
-          <div id="historyList"></div>
-        </div>
 
       </div>
+
+      <!-- The persona image lives inside the "Persona to be Saved" card above. -->
 
     </div>
   </main>
 
-  <!-- JavaScript - Preserved 100% of original logic and APIs -->
+  <!-- JavaScript - Persona Maker logic: multi-call AI Enhance + modality saves -->
   <script>
     let TEMPLATES = [];
     let TEMPLATE_CACHE = {};
     let PERSONAS = [];
     let PERSONA_CACHE = {};
     let PERSONA_IMAGE_CACHE = {};
-        let history = [];
-    let historyPos = -1;
+    let undoSnapshot = null;
 
     async function fetchTemplateText(name) {
       if (TEMPLATE_CACHE[name]) return TEMPLATE_CACHE[name];
@@ -371,6 +351,8 @@
     const nameEl = document.getElementById("personaName");
     const tplSel = document.getElementById("tplSelect");
     const descEl = document.getElementById("personaDesc");
+    const descOutEl = document.getElementById("personaDescOut");
+    const summaryEl = document.getElementById("personaSummary");
     const enhanceBtn = document.getElementById("enhanceBtn");
     const undoBtn = document.getElementById("undoBtn");
     const clearBtn = document.getElementById("clearBtn");
@@ -379,8 +361,50 @@
     const modelSel = document.getElementById("modelSelect");
     const modelFilterEl = document.getElementById("modelFilter");
     const modelFilterCount = document.getElementById("modelFilterCount");
-    const historyList = document.getElementById("historyList");
-                            document.querySelectorAll(".copyBtn[data-copy]").forEach(b => {
+
+    // A persona is not complete without a name (it becomes <name>.txt locally and
+    // the gist title) and a portrait image, so the three save buttons stay
+    // disabled until both are present.
+    const SAVE_BUTTONS = ["saveLocalBtn", "saveGistBtn", "saveBothBtn"]
+      .map(id => document.getElementById(id))
+      .filter(Boolean);
+
+    // The persona description in card 4 is editable: AI Enhance fills it, the user
+    // tweaks it, and savePersona reads it back with .value. The box grows with its
+    // text so the whole persona stays visible without an inner scrollbar.
+    function growDescOut() {
+      if (!descOutEl) return;
+      descOutEl.style.height = "auto";
+      descOutEl.style.height = (descOutEl.scrollHeight + 2) + "px";
+    }
+    function setDescOut(text) {
+      if (!descOutEl) return;
+      descOutEl.value = text || "";
+      growDescOut();
+    }
+    if (descOutEl) descOutEl.oninput = growDescOut;
+
+    // The save buttons unlock only when both requirements are met: a Persona
+    // Name and a pasted portrait image.
+    function syncSaveButtons() {
+      const hasName = !!nameEl.value.trim();
+      const hasImage = !!currentImageBlob;
+      const ready = hasName && hasImage;
+      SAVE_BUTTONS.forEach(btn => {
+        if (!btn.dataset.restTitle) btn.dataset.restTitle = btn.getAttribute("title") || "";
+        btn.disabled = !ready;
+        btn.classList.toggle("opacity-40", !ready);
+        btn.classList.toggle("cursor-not-allowed", !ready);
+        if (ready) { btn.title = btn.dataset.restTitle; return; }
+        btn.title = !hasName && !hasImage
+          ? "Enter a Persona Name and paste the portrait image first - a persona needs both."
+          : (!hasName
+              ? "Enter a Persona Name first - a persona cannot be saved without one."
+              : "Paste the portrait image first (Ctrl+V) - a persona cannot be saved without one.");
+      });
+    }
+
+    document.querySelectorAll(".copyBtn[data-copy]").forEach(b => {
       const origLabel = b.innerHTML;
       b.onclick = async () => {
         const el = document.getElementById(b.dataset.copy);
@@ -409,8 +433,8 @@
       statusEl.style.display = "flex";
       statusEl.textContent = msg;
       statusEl.className = isErr 
-        ? "mb-4 px-4 py-2.5 rounded-lg bg-red-950/40 border border-red-800/80 text-xs font-medium text-red-300 transition-all flex items-center gap-2"
-        : "mb-4 px-4 py-2.5 rounded-lg bg-slate-900/80 border border-slate-700/80 text-xs font-medium text-indigo-300 transition-all flex items-center gap-2";
+        ? "px-4 py-2.5 rounded-lg bg-red-950/40 border border-red-800/80 text-xs font-medium text-red-300 transition-all flex items-center gap-2"
+        : "px-4 py-2.5 rounded-lg bg-slate-900/80 border border-slate-700/80 text-xs font-medium text-indigo-300 transition-all flex items-center gap-2";
     }
 
     function llmChoice() {
@@ -423,35 +447,29 @@
       return (srv.name || c.server || "?") + " / " + (c.model || "?");
     }
 
-    function pushHistory(desc) {
-      if (historyPos >= 0 && history[historyPos] === desc) return;
-      history = history.slice(0, historyPos + 1);
-      history.push(desc);
-      if (history.length > 10) history.shift();
-      historyPos = history.length - 1;
-      undoBtn.disabled = historyPos <= 0;
-      refreshHistory();
+    function snapshotOutputs() {
+      return {
+        desc: descOutEl ? descOutEl.value : "",
+        prompt: document.getElementById("personaImageDesc").textContent,
+        summary: summaryEl ? summaryEl.textContent : ""
+      };
     }
 
-    function refreshHistory() {
-      if (!historyList) return;
-      if (history.length === 0) { historyList.innerHTML = '<div class="empty">No history yet — edits appear here (last 10).</div>'; return; }
-      let html = "";
-      history.forEach((h, i) => {
-        const active = i === historyPos ? " active" : "";
-        const preview = h.length > 80 ? h.slice(0, 80) + "..." : h;
-        html += '<div class="histItem' + active + '" title="' + h.replace(/"/g, "&quot;") + '">[' + (i + 1) + '] ' + preview + '</div>';
-      });
-      historyList.innerHTML = html;
+    function setUndoSnapshot(snap) {
+      undoSnapshot = (snap && (snap.desc || snap.prompt || snap.summary)) ? snap : null;
+      if (undoBtn) undoBtn.disabled = !undoSnapshot;
     }
 
     function undo() {
-      if (historyPos <= 0) return;
-      historyPos--;
-      descEl.value = history[historyPos];
-      undoBtn.disabled = historyPos <= 0;
-      refreshHistory();
-      setStatus("Restored previous description (#" + (historyPos + 1) + ").", false);
+      if (!undoSnapshot) return;
+      const restored = undoSnapshot;
+      undoSnapshot = null;
+      if (descOutEl) setDescOut(restored.desc || "");
+      const imgEl = document.getElementById("personaImageDesc");
+      if (imgEl) imgEl.textContent = restored.prompt || "";
+      if (summaryEl) summaryEl.textContent = restored.summary || "";
+      if (undoBtn) undoBtn.disabled = true;
+      setStatus("Restored the previous persona output.", false);
     }
 
     async function loadServers() {
@@ -501,8 +519,14 @@
       if (!modelFilterEl.oninput) { modelFilterEl.oninput = () => applyModelFilter(window.__personaMakerAllModels || names, live); }
     }
 
+    // Published personas are stored as "base!<gist_id>"; the picker only lists
+    // personas the user saved on this computer (plain names, no gist id).
+    function isLocalPersona(name) {
+      return !!name && !/![0-9a-fA-F]{16,}$/.test(name);
+    }
+
     async function loadPersonas() {
-      try { const res = await fetch("/api/personas?names_only=1", { cache: "no-store" }); if (!res.ok) throw new Error("API " + res.status); const data = await res.json(); PERSONAS = (data.personas || []).filter(Boolean); } catch (e) { PERSONAS = []; setStatus("Could not load personas from server: " + e.message, true); }
+      try { const res = await fetch("/api/personas?names_only=1", { cache: "no-store" }); if (!res.ok) throw new Error("API " + res.status); const data = await res.json(); PERSONAS = (data.personas || []).filter(isLocalPersona); } catch (e) { PERSONAS = []; setStatus("Could not load personas from server: " + e.message, true); }
       personaSel.innerHTML = ""; const o0 = document.createElement("option"); o0.value = ""; o0.textContent = "Select or create a persona..."; personaSel.appendChild(o0);
       PERSONAS.forEach(name => { const o = document.createElement("option"); o.value = name; o.textContent = name; personaSel.appendChild(o); });
       setStatus("");
@@ -549,98 +573,333 @@
     }
 
     document.getElementById("tplPreviewBtn").onclick = showTemplatePreview;
-    document.getElementById("tplUseBtn").onclick = async () => {
-      const name = tplSel.value;
-      if (!name) { setStatus("Pick a template first.", true); return; }
-      setStatus("Loading template \"" + name + "\"...");
-      try {
-        const text = await fetchTemplateText(name);
-        if (!text) throw new Error("template is empty");
-        descEl.value = text;
-        pushHistory(text);
-        setStatus("Template \"" + name + "\" loaded into the description.", false);
-      } catch (e) { setStatus("Could not load template: " + e.message, true); }
-    };
+
+    // Collapse/expand the Persona & Template Setup card from its header. It
+    // starts collapsed (the markup ships the "hidden"/"collapsed" classes) so
+    // the page opens on sections 3-4 where the actual work happens.
+    const setupToggle = document.getElementById("setupToggle");
+    const setupContent = document.getElementById("setupContent");
+    if (setupToggle && setupContent) {
+      const setSetupCollapsed = (collapsed) => {
+        setupContent.classList.toggle("hidden", collapsed);
+        setupToggle.classList.toggle("collapsed", collapsed);
+        setupToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      };
+      setSetupCollapsed(true);
+      // Clicking flips the current state: hidden -> expand, visible -> collapse.
+      setupToggle.onclick = () => setSetupCollapsed(!setupContent.classList.contains("hidden"));
+    }
 
     personaSel.onchange = async () => {
-      const name = personaSel.value; if (!name) { nameEl.value = ""; descEl.value = ""; setStatus(""); return; }
+      const name = personaSel.value;
+      const imgEl = document.getElementById("personaImageDesc");
+      if (!name) {
+        nameEl.value = "";
+        descEl.value = "";
+        setDescOut("");
+        if (summaryEl) summaryEl.textContent = "";
+        if (imgEl) imgEl.textContent = "";
+        setUndoSnapshot(null);
+        setStatus("");
+        syncSaveButtons();
+        return;
+      }
       setStatus("Loading persona \"" + name + "\"...");
-      try { const text = await fetchPersonaText(name); nameEl.value = name; descEl.value = text; const imgEl = document.getElementById("personaImageDesc"); if (imgEl) imgEl.value = PERSONA_IMAGE_CACHE[name] || ""; pushHistory(text); setStatus("Persona \"" + name + "\" loaded.", false); } catch (e) { setStatus("Failed to load persona: " + e.message, true); }
+      try {
+        const text = await fetchPersonaText(name);
+        // Published personas are stored as name!gistid; edit/show just the name.
+        nameEl.value = name.replace(/![0-9a-fA-F]{16,}$/, "");
+        syncSaveButtons();
+        // The saved text is the finished persona, so it seeds both the editable
+        // starting point and the editable description that gets saved again.
+        descEl.value = text;
+        setDescOut(text);
+        if (imgEl) imgEl.textContent = PERSONA_IMAGE_CACHE[name] || "";
+        if (summaryEl) summaryEl.textContent = "";
+        setUndoSnapshot(null);
+        setStatus("Persona \"" + name + "\" loaded.", false);
+      } catch (e) { setStatus("Failed to load persona: " + e.message, true); }
     };
 
-    nameEl.oninput = () => { const n = nameEl.value.trim(); if (n && PERSONAS.includes(n) && personaSel.value !== n) { personaSel.value = n; } };
+    nameEl.oninput = () => {
+      const n = nameEl.value.trim();
+      if (n && PERSONAS.includes(n) && personaSel.value !== n) { personaSel.value = n; }
+      syncSaveButtons();
+    };
+
+    // Single-shot completion through /api/ai/enhance (same endpoint Story
+    // Creator uses). Sending explicit system + prompt plus the provider name
+    // avoids the old role-maker === SECTION === streaming protocol entirely,
+    // so no marker text can leak into the description or summary.
+    function llmProviderName() {
+      const c = llmChoice();
+      const srv = LLM_SERVERS.find(s => s.url === c.server) || {};
+      return srv.name || "";
+    }
+
+    async function callAi(system, prompt) {
+      const llm = llmChoice();
+      if (!llm.server || !llm.model) throw new Error("Pick an LLM server and model first.");
+      const payload = { system: system, prompt: prompt, model: llm.model };
+      const provider = llmProviderName();
+      if (provider) payload.provider = provider;
+      const res = await fetch("/api/ai/enhance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+      const text = String(data.text || "").trim();
+      if (!text) throw new Error("The model returned an empty reply.");
+      return text;
+    }
+
+    // Optional: let the chosen persona template suggest the structure the
+    // description should follow. It is guidance only - never echoed back.
+    async function personaTemplateGuidance() {
+      if (!tplSel.value) return "";
+      try {
+        const text = await fetchTemplateText(tplSel.value);
+        if (!text) return "";
+        return "\n\nFollow the structure and fields of this persona template (do not copy it verbatim, do not output the template markers):\n" + text.slice(0, 1500);
+      } catch (e) { return ""; }
+    }
+
+    // Models sometimes wrap the image prompt in chatter ("Here's a detailed
+    // Perchance AI text-to-image prompt based on your persona description:",
+    // "**Prompt:**") or quotes. Keep only the prompt paragraph itself.
+    function cleanImagePrompt(raw) {
+      let text = String(raw || "").replace(/\r\n?/g, "\n").trim();
+      // Drop a fenced code block around the answer.
+      text = text.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
+      // If the reply labels the prompt anywhere, keep only what follows the last
+      // label ("Prompt:", "**Image prompt:**", "... description: **Prompt:**").
+      const labelAt = text.toLowerCase().lastIndexOf("prompt:");
+      if (labelAt >= 0) {
+        const after = text.slice(labelAt + "prompt:".length).trim();
+        if (after.replace(/[\s*_`"'\-–—]/g, "").length > 20) text = after;
+      }
+      const stripMarks = (line) => line.replace(/^[#>•\s]+/, "").replace(/[*`]/g, "").replace(/\s+/g, " ").trim();
+      const chatter = /^(here('|\u2019)?s\b|here is\b|there you go\b|sure\b|certainly\b|of course\b|absolutely\b|below is\b|this is\b|i('|\u2019)?ve\b|i have\b|using (the|your|this)\b|based on\b|as requested\b)/i;
+      const kept = [];
+      for (const line of text.split("\n").map(stripMarks).filter(Boolean)) {
+        if (!kept.length && (chatter.test(line) || (line.endsWith(":") && !/,/.test(line)))) continue;
+        kept.push(line);
+      }
+      if (!kept.length) {
+        // All chatter on one line ("... persona description: a young woman, ..."):
+        // keep whatever follows the first colon.
+        const colon = text.search(/:\s/);
+        const tail = colon >= 0 ? text.slice(colon + 1).trim() : "";
+        if (tail.replace(/[\s*_`"'\-–—]/g, "").length > 20) kept.push(stripMarks(tail));
+      }
+      let prompt = kept.join(" ").replace(/\s+/g, " ").trim();
+      prompt = prompt.replace(/^["'\u201c\u201d\u2018\u2019\s]+/, "").replace(/["'\u201c\u201d\u2018\u2019\s]+$/, "");
+      return prompt;
+    }
+
+    // Name suggestions come back as "Name: Mira Vale." or "**Mira Vale**" or
+    // "Mira Vale, a cheerful cafe owner". Keep the first + last name (two words)
+    // and let the server sanitize it into a file stem. "" when nothing is left.
+    function cleanPersonaName(raw) {
+      let text = String(raw || "").replace(/\r\n?/g, "\n").trim();
+      text = text.replace(/^```[a-z]*\s*/i, "").replace(/```\s*$/, "").trim();
+      const firstLine = text.split("\n")
+        .map(line => line.replace(/^[#>*_\-\s]+/, "").replace(/[*`]/g, "").trim())
+        .find(Boolean) || "";
+      let name = firstLine
+        .replace(/^name\s*[:\-]\s*/i, "")                  // "Name: Aiko"
+        .replace(/["\u201c\u201d\u2018\u2019]/g, " ")      // quotes
+        .split(/[,;:!?()\[\]{}\u2014\u2013]/)[0]           // "Aiko, the ..." -> "Aiko"
+        .replace(/[^\p{L}\p{N} _-]+/gu, " ")               // keep letters (any script)
+        .replace(/\s+/g, " ")
+        .trim();
+      let words = name.split(" ").filter(Boolean);
+      // "Dr. Mira Vale" -> "Mira Vale": an honorific would eat the last-name slot.
+      if (words.length >= 3 && /^(mr|mrs|ms|miss|dr|prof|professor|sir|madam)$/i.test(words[0])) {
+        words = words.slice(1);
+      }
+      name = words.slice(0, 2).join(" ").slice(0, 24).trim();  // first + last name
+      return name.replace(/^[_\-\s]+/, "").replace(/[_\-\s]+$/, "");
+    }
 
     enhanceBtn.onclick = async () => {
-      const desc = descEl.value.trim(); const filter = (modelFilterEl && modelFilterEl.value || "").trim(); const llm = llmChoice();
-      if (!desc) { setStatus("Enter a description first.", true); return; }
+      const desc = descEl.value.trim();
+      const filter = (modelFilterEl && modelFilterEl.value || "").trim();
+      const llm = llmChoice();
+      if (!desc) { setStatus("Enter a starting description first.", true); return; }
       if (!llm.server || !llm.model) { setStatus("Pick an LLM server and model first.", true); return; }
-      enhanceBtn.disabled = true; setStatus("Enhancing description with AI (" + llmLabel() + ")...");
+
+      setUndoSnapshot(snapshotOutputs());
+      // Every run starts from a clean slate so text from an earlier (or failed)
+      // run can never be saved by mistake. Undo restores the snapshot above.
+      const imgEl = document.getElementById("personaImageDesc");
+      setDescOut("");
+      if (imgEl) imgEl.textContent = "";
+      if (summaryEl) summaryEl.textContent = "";
+      enhanceBtn.disabled = true;
+      setStatus("Enhancing description with AI (" + llmLabel() + ")...");
       try {
-        let tplText = "You are a helpful assistant. Fill in the persona details based on the description provided. Output only the finished persona text.";
-        if (tplSel.value) { try { tplText = (await fetchTemplateText(tplSel.value)) || tplText; } catch (e) {} }
-        const prompt = "You are a persona-description enhancer. Take the following persona description and improve it: make it vivid, consistent, and ready to use as a system prompt for a chatbot persona. " + (filter ? "Also incorporate this focus/filter: " + filter + ". " : "") + "Follow the output format the template describes exactly (=== ROLE ===, === FILENAME ===, === IMAGE PROMPT ===, === SUMMARY ===). The SUMMARY section must be one compact paragraph of about 50 words, usable as a GitHub gist description.\n\n---\n\n" + desc;
-        const res = await fetch("/api/create_role_stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ template_text: tplText, general_description: prompt, server_url: llm.server, model: llm.model, image_look: document.getElementById("imageLook").value }) });
-        if (!res.ok || !res.body) { let msg = "HTTP " + res.status; try { msg = (await res.json()).error || msg; } catch (e) {} throw new Error(msg); }
-        const reader = res.body.getReader(); const decoder = new TextDecoder(); let buf = ""; let enhanced = ""; let imgDesc = ""; let summary = "";
-        while (true) { const { done, value } = await reader.read(); if (done) break; buf += decoder.decode(value, { stream: true }); let idx; while ((idx = buf.indexOf("\n\n")) >= 0) { const raw = buf.slice(0, idx).trim(); buf = buf.slice(idx + 2); if (raw.startsWith("data:")) { try { const ev = JSON.parse(raw.slice(5).trim()); if (ev.step === "role" && ev.status === "done") enhanced = ev.role || ""; if (ev.step === "image" && ev.status === "done") imgDesc = ev.image_description || ""; if (ev.step === "summary" && ev.status === "done") summary = ev.summary || ""; } catch (e) {} } } }
-        if (!enhanced) throw new Error("No enhanced output received.");
-        descEl.value = enhanced; descEl._lastEnhanced = true; pushHistory(enhanced);
-        const sumEl = document.getElementById("personaSummary");
-        let autoSummary = (summary || "").trim();
-        if (/^You are a persona-description enhancer/i.test(autoSummary)) autoSummary = "";
-        if (!autoSummary) autoSummary = enhanced.split(/\s+/).filter(Boolean).slice(0, 50).join(" ");
-        autoSummary = autoSummary.split(/\s+/).filter(Boolean).slice(0, 50).join(" ");
-        if (sumEl && autoSummary) sumEl.value = autoSummary;
-        const imgEl = document.getElementById("personaImageDesc");
-        if (imgDesc && imgEl && !imgEl.value) imgEl.value = imgDesc;
-        setStatus("Description enhanced with AI — 50-word summary generated.", false);
-      } catch (e) { setStatus("Enhance failed: " + e.message, true); } finally { enhanceBtn.disabled = false; }
+        // 1) Description
+        const guidance = await personaTemplateGuidance();
+        const enhanced = await callAi(
+          "You are an expert character-persona writer. Rewrite the user's rough persona idea into a vivid, " +
+          "consistent persona description that works as a system prompt for a chatbot persona. " +
+          "Fill in missing details, keep it coherent, and add clear sections when helpful. " +
+          "Never leave fields blank or write 'unknown'/'not specified'. " +
+          "Return only the finished persona description - no preamble, no commentary, no template markers." +
+          (filter ? " Also incorporate this focus: " + filter + "." : "") + guidance,
+          "Rough persona idea:\n" + desc
+        );
+        // The rough idea in card 3 stays untouched; the polished persona goes
+        // into the editable description box in card 4.
+        setDescOut(enhanced);
+
+        // 2) Perchance image prompt (failure is non-fatal)
+        setStatus("Description enhanced. Generating image prompt...");
+        let imagePrompt = "";
+        try {
+          const rawPrompt = await callAi(
+            "You write a single detailed Perchance AI text-to-image prompt for a character portrait. " +
+            "Use only appearance details that can be gleaned from the persona description and fill gaps with " +
+            "simple, neutral defaults. Frame the shot from the hips up, make the character look attractive and flattering, " +
+            "with a warm genuine smile, and match their pose/expression to their personality. " +
+            "Include hair, eyes, face, body type, clothing and lighting. " +
+            "Use centered composition, a clean background and soft lighting. " +
+            "Do not mention the medium or rendering technique - the user sets that. " +
+            "Start directly with the visual description: no greeting, no preamble, no label such as 'Prompt:', " +
+            "no explanation, no quotes, no bullet points, one paragraph only.",
+            "Persona description:\n" + enhanced
+          );
+          // Strip any chatter/markup the model wrapped around the prompt.
+          imagePrompt = cleanImagePrompt(rawPrompt) || rawPrompt.trim();
+        } catch (e) { imagePrompt = ""; }
+        if (imgEl) imgEl.textContent = imagePrompt;
+
+        // 3) ~50-word gist summary (deterministic fallback caps it at 50 words)
+        setStatus("Image prompt ready. Generating 50-word summary...");
+        let summary = "";
+        try {
+          summary = await callAi(
+            "Write a single compact paragraph of about 50 words describing the persona. " +
+            "It is used as a GitHub gist description. Return only the summary, no preamble, no template markers.",
+            "Persona description:\n" + enhanced
+          );
+        } catch (e) { summary = ""; }
+        summary = (summary || enhanced).split(/\s+/).filter(Boolean).slice(0, 50).join(" ");
+        if (summaryEl) summaryEl.textContent = summary;
+
+        setStatus("Summary ready. Suggesting a persona name...");
+        // 4) Persona Name, only when the box is still empty, so the save buttons
+        // unlock without the user having to invent a name first.
+        if (!nameEl.value.trim()) {
+          try {
+            nameEl.value = cleanPersonaName(await callAi(
+              "You name chatbot personas. Reply with the persona's full name: a first name followed " +
+              "by a last name (two words, at most 24 characters, no honorific such as Dr or Ms). " +
+              "Reply with the name alone - no quotes, no punctuation, no label such as 'Name:', no explanation.",
+              "Persona description:\n" + enhanced
+            ));
+          } catch (e) { /* keep the field empty; the user can still type a name */ }
+          syncSaveButtons();
+        }
+        const suggested = nameEl.value.trim();
+        setStatus("AI Enhance complete (" + llmLabel() + ")." +
+          (suggested ? " Name suggested: \"" + suggested + "\"." : " Enter a Persona Name to enable saving.") +
+          " Review, then save.", false);
+      } catch (e) {
+        setStatus("Enhance failed: " + e.message, true);
+      } finally {
+        enhanceBtn.disabled = false;
+      }
     };
 
+    function resetForm() {
+      personaSel.value = "";
+      nameEl.value = "";
+      descEl.value = "";
+      setDescOut("");
+      if (summaryEl) summaryEl.textContent = "";
+      const imgDescEl = document.getElementById("personaImageDesc");
+      if (imgDescEl) imgDescEl.textContent = "";
+      currentImageBlob = null;
+      if (imgPreview) imgPreview.removeAttribute("src");
+      if (imgPreviewWrap) imgPreviewWrap.classList.remove("show");
+      if (imgMeta) imgMeta.textContent = "";
+      setImgStatus("");
+      setUndoSnapshot(null);
+      syncSaveButtons();
+    }
+
+    async function imageToJpegBase64(blob) {
+      if (!blob) return "";
+      return await new Promise(resolve => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          const data = canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
+          URL.revokeObjectURL(url);
+          resolve(data);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); resolve(""); };
+        img.src = url;
+      });
+    }
+
     async function savePersona(modality) {
-      const name = nameEl.value.trim(); const desc = descEl.value.trim();
+      const name = nameEl.value.trim();
+      // The editable description box in card 4 holds the persona that gets saved,
+      // including any manual edits made after AI Enhance.
+      const desc = (descOutEl ? descOutEl.value : "").trim();
       const imgEl = document.getElementById("personaImageDesc");
-      const imgDesc = imgEl ? imgEl.value.trim() : "";
-            if (!name) { setStatus("Enter a name first.", true); return; }
-      if (!desc) { setStatus("Enter a description first.", true); return; }
-      const sumEl = document.getElementById("personaSummary");
-      const summary = sumEl ? sumEl.value.trim() : "";
+      const imgDesc = imgEl ? imgEl.textContent.trim() : "";
+      const summary = summaryEl ? summaryEl.textContent.trim() : "";
+      if (!name) { setStatus("Enter a name first.", true); return; }
+      if (!currentImageBlob) { setStatus("Paste the persona portrait first (Ctrl+V in card 4) - a persona cannot be saved without an image.", true); return; }
+      if (!desc) { setStatus("Press AI Enhance to build the persona description first.", true); return; }
 
-      let imageJpegBase64 = "";
-      if (currentImageBlob) {
-        await new Promise(resolve => {
-          const url = URL.createObjectURL(currentImageBlob);
-          const img = new Image();
-          img.onload = () => {
-            const canvas = document.createElement("canvas");
-            canvas.width = img.width;
-            canvas.height = img.height;
-            const ctx = canvas.getContext("2d");
-            ctx.drawImage(img, 0, 0);
-            imageJpegBase64 = canvas.toDataURL("image/jpeg", 0.9).split(",")[1];
-            URL.revokeObjectURL(url);
-            resolve();
-          };
-          img.onerror = () => { URL.revokeObjectURL(url); resolve(); };
-          img.src = url;
-        });
-      }
+      const imageJpeg = await imageToJpegBase64(currentImageBlob);
+      const payload = {
+        name: name,
+        text: desc,
+        image_desc: imgDesc,
+        // Never let the gist description fall back to something generic: if the
+        // summary label is empty, use the first 50 words of the persona.
+        summary_50w: summary || desc.split(/\s+/).filter(Boolean).slice(0, 50).join(" "),
+        modality: modality,
+        save_to_gist: (modality === "gist" || modality === "both"),
+        generate_summary: true
+      };
+      if (imageJpeg) payload.image_jpeg = imageJpeg;
 
-      const save_to_gist = (modality === "gist" || modality === "both");
-      const payload = { name: name, text: desc, image_desc: imgDesc, summary_50w: summary, save_to_gist: save_to_gist, generate_summary: !!descEl._lastEnhanced };
-      if (imageJpegBase64) payload.image_jpeg = imageJpegBase64;
-
-      setStatus("Saving persona \"" + name + "\" (" + (save_to_gist ? "local + online" : "local") + ")...");
+      const label = modality === "both" ? "local + online" : modality;
+      setStatus("Saving persona \"" + name + "\" (" + label + ")...");
       try {
         const res = await fetch("/api/personas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         if (!res.ok) { let msg = "HTTP " + res.status; try { msg = (await res.json()).error || msg; } catch (e) {} throw new Error(msg); }
         const data = await res.json();
-        PERSONA_CACHE[name] = desc; PERSONA_IMAGE_CACHE[name] = imgDesc;
-        try { localStorage.setItem("personaMakerName", name); } catch (e) {}
-        await loadPersonas(); personaSel.value = data.name || name; pushHistory(desc);
-        if (sumEl && !sumEl.value && data.summary_50w) sumEl.value = data.summary_50w;
-        const gistNote = data.gist_url ? " Published online: " + data.gist_url : (save_to_gist ? " (gist skipped — no GitHub token)" : "");
-        setStatus("Persona \"" + name + "\" saved to chats/personas/." + gistNote, false);
+        const savedName = data.name || name;
+        PERSONA_CACHE[savedName] = desc;
+        PERSONA_IMAGE_CACHE[savedName] = imgDesc;
+        try { localStorage.setItem("personaMakerName", savedName); } catch (e) {}
+        await loadPersonas();
+        resetForm();
+        if ((modality === "gist" || modality === "both") && !data.gist_url) {
+          if (modality === "gist") {
+            setStatus("Nothing saved: online publishing needs a GitHub token in Setup. Use Save Local, or add the token and retry.", true);
+          } else {
+            setStatus("Persona \"" + savedName + "\" saved locally. Online publish skipped - no GitHub token.", true);
+          }
+        } else {
+          const gistNote = data.gist_url ? " Published online: " + data.gist_url : "";
+          setStatus("Persona \"" + savedName + "\" saved (" + label + ")." + gistNote, false);
+        }
       } catch (e) { setStatus("Save failed: " + e.message, true); }
     }
 
@@ -651,37 +910,20 @@
 
     undoBtn.onclick = undo; undoBtn.disabled = true;
     clearBtn.onclick = () => {
-      personaSel.value = "";
-      nameEl.value = "";
+      resetForm();
       tplSel.value = "";
-      descEl.value = "";
       if (serverSel.options.length > 0) serverSel.selectedIndex = 0;
       if (modelSel.options.length > 0) modelSel.selectedIndex = 0;
       modelFilterEl.value = "";
       if (modelFilterEl.oninput) modelFilterEl.oninput();
-      const imgDescEl = document.getElementById("personaImageDesc");
-      if (imgDescEl) imgDescEl.value = "";
-      currentImageBlob = null;
-      const imgPreviewWrap = document.getElementById("imgPreviewWrap");
-      const imgPreview = document.getElementById("imgPreview");
-      const imgMeta = document.getElementById("imgMeta");
-      if (imgPreview) imgPreview.removeAttribute("src");
-      if (imgPreviewWrap) imgPreviewWrap.classList.remove("show");
-      if (imgMeta) imgMeta.textContent = "";
-      setImgStatus("Image cleared.");
       setStatus("Form cleared.", false);
     };
 
-    descEl.oninput = () => { const d = descEl.value.trim(); if (d && (historyPos < 0 || history[historyPos] !== d)) { pushHistory(d); } };
-
-    /* ---- Image handling (paste / upload / resize / copy) ---- */
+    /* ---- Image handling (Ctrl+V paste / resize) ---- */
     const imgPreviewWrap = document.getElementById("imgPreviewWrap");
     const imgPreview = document.getElementById("imgPreview");
     const imgMeta = document.getElementById("imgMeta");
     const imgStatus = document.getElementById("imgStatus");
-    const imgWEl = document.getElementById("imgW");
-    const imgHElement = document.getElementById("imgH");
-    const uploadImgInput = document.getElementById("uploadImgInput");
     let currentImageBlob = null;
 
     function setImgStatus(msg, isErr) { imgStatus.textContent = msg; imgStatus.style.color = isErr ? "#f87171" : ""; }
@@ -706,31 +948,22 @@
 
     async function setImageBlob(blob) {
       try {
-        const w = Math.max(16, parseInt(imgWEl.value, 10) || 450);
-        const h = Math.max(16, parseInt(imgHElement.value, 10) || 450);
-        const resized = await resizeImage(blob, w, h);
+        // Persona avatars are always 450x450 (store/chat expectation); there is
+        // deliberately no resize control any more.
+        const resized = await resizeImage(blob, 450, 450);
         currentImageBlob = resized;
         imgPreview.src = URL.createObjectURL(resized);
         imgPreviewWrap.classList.add("show");
-        imgMeta.textContent = "Resized to " + w + "x" + h + " (" + Math.round(resized.size / 1024) + " KB PNG). Not yet attached to the persona.";
-        setImgStatus("Image ready. " + w + "x" + h + " PNG.");
+        imgMeta.textContent = "Resized to 450x450 (" + Math.round(resized.size / 1024) + " KB PNG). Not saved until you press a save button.";
+        setImgStatus("Image ready. 450x450 PNG.");
+        // The portrait is one of the two save requirements, so re-check the buttons.
+        syncSaveButtons();
       } catch (e) { setImgStatus("Image error: " + e.message, true); }
     }
 
-    document.getElementById("pasteImgBtn").onclick = async () => {
-      try {
-        if (!navigator.clipboard || !navigator.clipboard.read) { setImgStatus("Clipboard read not available — use Upload instead.", true); return; }
-        const items = await navigator.clipboard.read();
-        for (const it of items) { const type = it.types.find(t => t.startsWith("image/")); if (type) { const blob = await it.getType(type); await setImageBlob(blob); return; } }
-        setImgStatus("No image found in clipboard.", true);
-      } catch (e) { setImgStatus("Paste failed: " + e.message, true); }
-    };
-
-    document.getElementById("uploadImgBtn").onclick = () => uploadImgInput.click();
-    uploadImgInput.onchange = () => { const f = uploadImgInput.files && uploadImgInput.files[0]; if (f) setImageBlob(f); uploadImgInput.value = ""; };
-
-    document.getElementById("clearImgBtn").onclick = () => { currentImageBlob = null; imgPreview.removeAttribute("src"); imgPreviewWrap.classList.remove("show"); imgMeta.textContent = ""; setImgStatus("Image cleared."); };
-
+    // The paste/upload/clear buttons were removed: Ctrl+V (or right-click > Paste
+    // after copying the Perchance image) is the only way in, and a save or the
+    // Clear button resets the image.
     window.addEventListener("paste", (e) => {
       const items = e.clipboardData && e.clipboardData.items; if (!items) return;
       for (const it of items) { if (it.type && it.type.startsWith("image/")) { const f = it.getAsFile(); if (f) { e.preventDefault(); setImageBlob(f); return; } } }
@@ -738,7 +971,7 @@
 
     /* ---- Init ---- */
     (async function init() {
-      refreshHistory();
+      syncSaveButtons();
       await Promise.all([loadPersonas(), loadTemplates()]);
       await loadServers();
       const savedName = (() => { try { return localStorage.getItem("personaMakerName") || ""; } catch (e) { return ""; } })();

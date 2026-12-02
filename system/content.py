@@ -99,6 +99,20 @@ def get_scene_content(scene_name: str) -> str:
     return ""
 
 
+def get_opening_scene(role_name: str) -> str:
+    """
+    Reads the opening scene for a role from the roles directory.
+    Looks for {role_name}+opening_scene.md format (e.g., assistant_nsfw!abc123+opening_scene.md)
+    and falls back to the legacy .txt sidecar for roles installed before the switch.
+    Returns empty string if not found.
+    """
+    for suffix in (".md", ".txt"):
+        opening_scene_file = CHAT_ROLES_DIR / f"{role_name}+opening_scene{suffix}"
+        if opening_scene_file.exists():
+            return opening_scene_file.read_text(encoding='utf-8').strip()
+    return ""
+
+
 # Backward compatibility aliases (these take no args, use default bot's active_story)
 def get_character_content_legacy(char_name: str) -> str:
     """

@@ -338,6 +338,7 @@ async def api_execute_command(request: Request) -> Response:
         command = data.get("command", "").strip()
         if not command.startswith("."):
             command = "." + command
+        command = re.sub(r"^\.\s+", ".", command)
 
         parts = command.split()
         cmd_name = parts[0][1:]
@@ -709,17 +710,33 @@ def _sanitize_install_name(name: str) -> str:
     return name or "untitled"
 
 
+_GIST_PERSONA_STEM_RE = re.compile(r"^[A-Za-z0-9_-]+![0-9a-fA-F]{16,}$")
+
+
+def _persona_file_stem(name: str) -> str:
+    """Resolve a persona name to its on-disk file stem.
+
+    Personas published online reuse the store convention ``name!<gist_id>`` so
+    they can be re-installed/uninstalled; that stem must survive sanitizing,
+    which would otherwise drop the ``!gist_id`` suffix.
+    """
+    raw = (name or "").strip()
+    if _GIST_PERSONA_STEM_RE.match(raw):
+        return raw
+    return _sanitize_install_name(name)
+
+
 async def api_personas(request: Request) -> Response:
     """Persona Maker: list or show personas, and save one.
 
     GET  /api/personas?name=X  -> {"name", "text", "image_desc"?}
     GET  /api/personas         -> {"personas": [names]}
-    POST /api/personas         -> {"status": "saved", "name": safe}
+    POST /api/personas         -> {"status": "saved", "name": stem, "gist_id"?}
     """
     if request.method == "GET":
         name = request.query.get("name")
         if name:
-            safe_name = _sanitize_install_name(name)
+            safe_name = _persona_file_stem(name)
             persona_file = CHAT_PERSONAS_DIR / f"{safe_name}.txt"
             if not persona_file.exists():
                 return web.json_response(
@@ -759,101 +776,55 @@ async def api_personas(request: Request) -> Response:
     opening_scene = data.get("opening_scene", "") or ""
     save_to_gist = data.get("save_to_gist", False) or False
     generate_summary = data.get("generate_summary", False) or False
+    summary_50w = data.get("summary_50w", "") or ""
 
     if not name:
         return web.json_response({"error": "name required"}, status=400)
 
-    safe_name = _sanitize_install_name(name)
-    CHAT_PERSONAS_DIR.mkdir(parents=True, exist_ok=True)
+    # "local", "gist" or "both". Older callers only send save_to_gist, so map
+    # that flag onto the new modality (gist=True historically also wrote a local
+    # copy, hence "both").
+    modality = str(data.get("modality") or "").strip().lower()
+    if modality not in ("local", "gist", "both"):
+        modality = "both" if save_to_gist else "local"
 
-    # Save locally
-    (CHAT_PERSONAS_DIR / f"{safe_name}.txt").write_text(text, encoding="utf-8")
+    # A persona loaded from the store is named "base!<gist_id>"; publish under the
+    # clean base name, but keep the exact local stem for a local-only re-save.
+    raw_name = name.strip()
+    safe_name = _sanitize_install_name(re.sub(r"![0-9a-fA-F]{16,}$", "", raw_name))
 
-    # Image description sidecar. Using ".image_desc" (instead of the Go
-    # ".image.txt") keeps it out of the bot's *.txt persona listing.
-    image_desc_file = CHAT_PERSONAS_DIR / f"{safe_name}.image_desc"
-    if image_desc.strip():
-        image_desc_file.write_text(image_desc, encoding="utf-8")
-    elif image_desc_file.exists():
-        image_desc_file.unlink()
-
-    # Opening Scene sidecar
-    opening_scene_file = CHAT_PERSONAS_DIR / f"{safe_name}.opening_scene"
-    if opening_scene.strip():
-        opening_scene_file.write_text(opening_scene, encoding="utf-8")
-    elif opening_scene_file.exists():
-        opening_scene_file.unlink()
-
-    # Optional JPEG avatar supplied as base64 (the page strips the data: prefix).
-    image_path = CHAT_PERSONAS_DIR / f"{safe_name}.jpg"
-    if image_jpeg.strip():
-        try:
-            raw = base64.b64decode(image_jpeg.split(",")[-1])
-        except Exception:
-            return web.json_response(
-                {"error": "invalid image_jpeg base64"}, status=400
-            )
-        image_path.write_bytes(raw)
-    elif image_path.exists():
-        image_path.unlink()
-
-    # Handle gist saving if requested
+    # --- Publish online first, so "both" can name the local files with the id ---
     gist_url = None
     gist_id = None
-    summary_50w = data.get("summary_50w", "") or ""
-
-    if save_to_gist:
-        # Generate 50-word summary if not provided and AI enhance was just run
+    if modality in ("gist", "both"):
         if not summary_50w and generate_summary:
-            # Use first 50 words of the description as summary
-            words = text.split()
-            summary_50w = " ".join(words[:50])
-
-        # Ensure summary is exactly 50 words or less
+            summary_50w = " ".join(text.split()[:50])
         if summary_50w:
-            words = summary_50w.split()
-            summary_50w = " ".join(words[:50])
+            summary_50w = " ".join(summary_50w.split()[:50])
 
-        # Create gist with GOCHATAPPPERSONATAG_ prefix
-        gist_filename = f"GOCHATAPPPERSONATAG_{safe_name}.txt"
-        gist_description = summary_50w if summary_50w else "Character persona"
-
-        # Prepare files for gist
-        gist_files = {
-            gist_filename: {"content": text},
-        }
-
-        # Add summary as separate file if we have one
+        gist_files = {f"GOCHATAPPPERSONATAG_{safe_name}.txt": {"content": text}}
         if summary_50w:
-            summary_filename = f"GOCHATAPPPERSONATAG_{safe_name}_summary.txt"
-            gist_files[summary_filename] = {"content": summary_50w}
-
-        # Add opening scene as separate file if we have one
-        if opening_scene.strip():
-            opening_scene_filename = "opening_scene.txt"
-            gist_files[opening_scene_filename] = {"content": opening_scene}
+            gist_files[f"GOCHATAPPPERSONATAG_{safe_name}_summary.txt"] = {"content": summary_50w}
+        clean_scene = opening_scene.split("\n---\n")[0].strip()
+        if clean_scene:
+            gist_files["opening_scene.md"] = {"content": clean_scene}
 
         github_token = CONFIG.get("GITHUB_TOKEN", "").strip()
         if github_token and github_token != "your-github-token":
-            import aiohttp
-
             gist_data = {
-                "description": gist_description,
+                "description": summary_50w or "Character persona",
                 "public": True,
                 "files": gist_files,
             }
-
-            url = "https://api.github.com/gists"
             headers = {
                 "Authorization": f"token {github_token}",
                 "Accept": "application/vnd.github.v3+json",
                 "User-Agent": "vivid-persona-maker",
             }
-
             try:
                 async with aiohttp.ClientSession() as session:
                     async with session.post(
-                        url, json=gist_data, headers=headers,
+                        "https://api.github.com/gists", json=gist_data, headers=headers,
                         timeout=aiohttp.ClientTimeout(total=30),
                     ) as resp:
                         if resp.status >= 400:
@@ -866,24 +837,59 @@ async def api_personas(request: Request) -> Response:
                         gist_url = result.get("html_url", "")
                         gist_id = result.get("id", "")
             except Exception as e:
-                # Log but don't fail the local save
+                # Log but don't fail the rest of the save.
                 print(f"Gist save failed: {e}")
                 gist_url = None
                 gist_id = None
         else:
             print("No GitHub token configured, skipping gist save")
-            gist_id = None
-    else:
-        gist_id = None
 
-    # If saving to gist, write gist ID into the persona file as metadata
-    if gist_id and save_to_gist:
-        gist_id_file = CHAT_PERSONAS_DIR / f"{safe_name}.gist_id"
-        gist_id_file.write_text(gist_id, encoding="utf-8")
+    # Local files use the store convention "name!gistid" when we have an id, so
+    # the persona can be matched to (and removed with) its online install.
+    local_name = safe_name
+    if modality == "both" and gist_id:
+        local_name = f"{safe_name}!{gist_id}"
+    elif modality == "local" and _GIST_PERSONA_STEM_RE.match(raw_name):
+        # Re-saving a published persona locally updates its existing files.
+        local_name = raw_name
+
+    if modality in ("local", "both"):
+        CHAT_PERSONAS_DIR.mkdir(parents=True, exist_ok=True)
+        (CHAT_PERSONAS_DIR / f"{local_name}.txt").write_text(text, encoding="utf-8")
+
+        # Image description sidecar. Using ".image_desc" (instead of the Go
+        # ".image.txt") keeps it out of the bot's *.txt persona listing.
+        image_desc_file = CHAT_PERSONAS_DIR / f"{local_name}.image_desc"
+        if image_desc.strip():
+            image_desc_file.write_text(image_desc, encoding="utf-8")
+        elif image_desc_file.exists():
+            image_desc_file.unlink()
+
+        # Opening Scene sidecar (narrative only, summary after --- dropped).
+        opening_scene_file = CHAT_PERSONAS_DIR / f"{local_name}.opening_scene"
+        clean_scene = opening_scene.split("\n---\n")[0].strip()
+        if clean_scene:
+            opening_scene_file.write_text(clean_scene, encoding="utf-8")
+        elif opening_scene_file.exists():
+            opening_scene_file.unlink()
+
+        # Optional JPEG avatar supplied as base64 (page strips the data: prefix).
+        image_path = CHAT_PERSONAS_DIR / f"{local_name}.jpg"
+        if image_jpeg.strip():
+            try:
+                raw = base64.b64decode(image_jpeg.split(",")[-1])
+            except Exception:
+                return web.json_response(
+                    {"error": "invalid image_jpeg base64"}, status=400
+                )
+            image_path.write_bytes(raw)
+        elif image_path.exists():
+            image_path.unlink()
 
     return web.json_response({
         "status": "saved",
-        "name": safe_name,
+        "modality": modality,
+        "name": local_name if modality in ("local", "both") else safe_name,
         "gist_url": gist_url,
         "gist_id": gist_id,
         "summary_50w": summary_50w,
@@ -1002,6 +1008,36 @@ async def api_server_models(request: Request) -> Response:
         return web.json_response({"models": [], "live": False})
 
 
+_ROLE_SECTION_RE = re.compile(r"===\s*([A-Za-z][A-Za-z ]*?)\s*===")
+
+
+def _split_role_sections(text: str) -> dict:
+    """Split a role reply into ``{section: body}`` using ``=== NAME ===`` markers.
+
+    Models do not reliably put one marker per line - they happily stream
+    ``=== ROLE === Lucifer ... === FILENAME === Lucifer_Brightstart ===`` on a
+    single line. Matching every marker wherever it appears (instead of only
+    line-anchored ones) keeps those markers out of the role text, filename,
+    image prompt and summary. Duplicate sections are concatenated.
+    """
+    text = text or ""
+    matches = list(_ROLE_SECTION_RE.finditer(text))
+    if not matches:
+        return {}
+
+    sections = {}
+    for index, match in enumerate(matches):
+        key = match.group(1).strip().lower()
+        start = match.end()
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        body = text[start:end].strip()
+        if key in sections and body:
+            sections[key] = f"{sections[key]}\n{body}".strip()
+        elif key not in sections:
+            sections[key] = body
+    return sections
+
+
 async def api_create_role_stream(request: Request) -> Response:
     """Stream role generation via SSE using the selected LLM."""
     try:
@@ -1067,19 +1103,12 @@ Generate a complete character role following the template structure above. Outpu
             if output_mode == "opening_scene":
                 return
 
-            sections = {}
-            current_section = None
-            for line in role_text.splitlines():
-                if line.startswith("=== ") and line.endswith(" ==="):
-                    current_section = line[4:-4].strip().lower()
-                    sections[current_section] = []
-                elif current_section:
-                    sections[current_section].append(line)
+            sections = _split_role_sections(role_text)
 
-            role_content = "\n".join(sections.get("role", [])).strip()
-            filename = "\n".join(sections.get("filename", [])).strip().replace(".txt", "").replace(".jpg", "")
-            image_prompt = "\n".join(sections.get("image prompt", [])).strip()
-            summary = "\n".join(sections.get("summary", [])).strip()
+            role_content = sections.get("role", "").strip()
+            filename = sections.get("filename", "").strip().replace(".txt", "").replace(".jpg", "")
+            image_prompt = sections.get("image prompt", "").strip()
+            summary = sections.get("summary", "").strip()
 
             if not role_content:
                 role_content = role_text
@@ -1426,7 +1455,9 @@ async def api_roles_save(request: Request) -> Response:
     # Opening Scene sidecar
     opening_scene_file = CHAT_ROLES_DIR / f"{safe_name}.opening_scene"
     if opening_scene.strip():
-        opening_scene_file.write_text(opening_scene, encoding="utf-8")
+        # Keep only the narrative scene, discard summary after ---
+        clean_scene = opening_scene.split('\n---\n')[0].strip()
+        opening_scene_file.write_text(clean_scene, encoding="utf-8")
         files_saved.append(f"chats/roles/{safe_name}.opening_scene")
     elif opening_scene_file.exists():
         opening_scene_file.unlink()
@@ -1552,7 +1583,7 @@ async def api_store(request: Request) -> Response:
 
 
 def _installed_entries() -> list[dict]:
-    """List roles and stories installed from the store (name!<gist_id>)."""
+    """List roles, stories and personas installed from the store (name!<gist_id>)."""
     entries = []
     if CHAT_ROLES_DIR.exists():
         for path in sorted(CHAT_ROLES_DIR.glob("*.txt")):
@@ -1577,6 +1608,20 @@ def _installed_entries() -> list[dict]:
                 "name": path.name.rsplit("!", 1)[0],
                 "gist_id": gist_id,
                 "file": f"stories/{path.name}",
+            })
+    if CHAT_PERSONAS_DIR.exists():
+        for path in sorted(CHAT_PERSONAS_DIR.glob("*.txt")):
+            # Skip sidecar files like .image_desc, .opening_scene, .gist_id
+            if path.stem.endswith(".image") or path.suffix in (".image_desc", ".opening_scene", ".gist_id"):
+                continue
+            gist_id = _installed_gist_id(path.stem)
+            if not gist_id:
+                continue
+            entries.append({
+                "kind": "persona",
+                "name": path.stem.rsplit("!", 1)[0],
+                "gist_id": gist_id,
+                "file": f"chats/personas/{path.name}",
             })
     return entries
 
@@ -1613,6 +1658,24 @@ async def _install_role_from_store(gist_id: str) -> dict:
         role_path.write_text(role_text, encoding="utf-8")
         saved = [f"chats/roles/{role_path.name}"]
 
+        # Check for the opening_scene.md sidecar in the gist. Gists published
+        # before the switch carry opening_scene.txt, so prefer .md but still
+        # install the legacy name when that is all the gist has.
+        opening_scene_name = next(
+            (name for name in files if Path(name).name == "opening_scene.md"), None
+        ) or next(
+            (name for name in files if Path(name).name == "opening_scene.txt"), None
+        )
+        if opening_scene_name:
+            opening_scene_text = await _read_gist_file(session, files[opening_scene_name])
+            if opening_scene_text and opening_scene_text.strip():
+                # Keep only the narrative scene, discard summary after ---
+                clean_scene = opening_scene_text.split('\n---\n')[0].strip()
+                opening_scene_path = CHAT_ROLES_DIR / f"{full_name}+opening_scene.md"
+                opening_scene_path.write_text(clean_scene, encoding="utf-8")
+                saved.append(f"chats/roles/{opening_scene_path.name}")
+                print(f"✅ Saved opening scene: {opening_scene_path.name}")
+
         thumb_name = next(
             (name for name in files if Path(name).name == "thumb.md"), None
         )
@@ -1644,8 +1707,82 @@ async def _install_role_from_store(gist_id: str) -> dict:
         return {"name": full_name, "role": role_name, "files": saved}
 
 
+async def _install_persona_from_store(gist_id: str) -> dict:
+    """Install a persona gist into chats/personas/ as 'name!<gist_id>' + images."""
+    async with aiohttp.ClientSession() as session:
+        gist = await _fetch_gist(session, gist_id)
+        files = gist.get("files") or {}
+
+        tag_name = next(
+            (name for name in files if "GOCHATAPPPERSONATAG_" in name), None
+        )
+        if not tag_name:
+            raise RuntimeError(
+                "This gist does not contain a GOCHATAPPPERSONATAG_* persona file."
+            )
+
+        persona_name = Path(tag_name).stem.replace("GOCHATAPPPERSONATAG_", "")
+        persona_name = _sanitize_role_name(persona_name)
+        full_name = f"{persona_name}!{gist_id}"
+
+        persona_text = await _read_gist_file(session, files[tag_name])
+        if not persona_text.strip():
+            raise RuntimeError("The persona file in this gist is empty.")
+
+        CHAT_PERSONAS_DIR.mkdir(parents=True, exist_ok=True)
+        persona_path = CHAT_PERSONAS_DIR / f"{full_name}.txt"
+        persona_path.write_text(persona_text, encoding="utf-8")
+        saved = [f"chats/personas/{persona_path.name}"]
+
+        # Check for the opening_scene.md sidecar in the gist.
+        opening_scene_name = next(
+            (name for name in files if Path(name).name == "opening_scene.md"), None
+        ) or next(
+            (name for name in files if Path(name).name == "opening_scene.txt"), None
+        )
+        if opening_scene_name:
+            opening_scene_text = await _read_gist_file(session, files[opening_scene_name])
+            if opening_scene_text and opening_scene_text.strip():
+                # Keep only the narrative scene, discard summary after ---
+                clean_scene = opening_scene_text.split('\n---\n')[0].strip()
+                opening_scene_path = CHAT_PERSONAS_DIR / f"{full_name}+opening_scene.md"
+                opening_scene_path.write_text(clean_scene, encoding="utf-8")
+                saved.append(f"chats/personas/{opening_scene_path.name}")
+                print(f"✅ Saved opening scene: {opening_scene_path.name}")
+
+        thumb_name = next(
+            (name for name in files if Path(name).name == "thumb.md"), None
+        )
+        if thumb_name:
+            thumb_text = await _read_gist_file(session, files[thumb_name]) or ""
+            for index, image_url in enumerate(
+                re.findall(r'src="([^"]+)"', thumb_text)
+            ):
+                try:
+                    ext = os.path.splitext(urlparse(image_url).path)[1] or ".jpg"
+                    image_name = (
+                        f"{full_name}{ext}" if index == 0
+                        else f"{full_name}_{index}{ext}"
+                    )
+                    async with session.get(
+                        image_url,
+                        headers={"User-Agent": "Mozilla/5.0"},
+                        timeout=aiohttp.ClientTimeout(total=30),
+                    ) as resp:
+                        if resp.status >= 400:
+                            raise RuntimeError(f"HTTP {resp.status}")
+                        (CHAT_PERSONAS_DIR / image_name).write_bytes(
+                            await resp.read()
+                        )
+                    saved.append(f"chats/personas/{image_name}")
+                except Exception as exc:
+                    print(f"Failed to download persona image {image_url}: {exc}")
+
+        return {"name": full_name, "persona": persona_name, "files": saved}
+
+
 async def api_store_install(request: Request) -> Response:
-    """Install a role from the community store."""
+    """Install a role or persona from the community store."""
     try:
         payload = await request.json()
     except Exception as exc:
@@ -1657,13 +1794,16 @@ async def api_store_install(request: Request) -> Response:
         return web.json_response(
             {"error": "A valid gist_id is required."}, status=400
         )
-    if kind != "role":
+    if kind not in ("role", "persona"):
         return web.json_response(
             {"error": f"Installing '{kind}' items is not supported."}, status=400
         )
 
     try:
-        result = await _install_role_from_store(gist_id)
+        if kind == "role":
+            result = await _install_role_from_store(gist_id)
+        else:
+            result = await _install_persona_from_store(gist_id)
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
@@ -1719,8 +1859,57 @@ def _uninstall_role(gist_id: str) -> list[str]:
     return removed
 
 
+def _uninstall_persona(gist_id: str) -> list[str]:
+    """Delete an installed persona, its images, context and status files."""
+    removed = []
+
+    def _remove(path: Path) -> None:
+        try:
+            path.unlink()
+        except OSError as exc:
+            print(f"Failed to remove {path}: {exc}")
+            return
+        try:
+            rel = path.relative_to(BASE_DIR)
+        except ValueError:
+            rel = path
+        removed.append(str(rel).replace("\\", "/"))
+
+    full_names = set()
+    if CHAT_PERSONAS_DIR.exists():
+        for path in CHAT_PERSONAS_DIR.iterdir():
+            if (
+                path.is_file()
+                and path.suffix == ".txt"
+                and _installed_gist_id(path.stem) == gist_id
+            ):
+                full_names.add(path.stem)
+
+        for path in CHAT_PERSONAS_DIR.iterdir():
+            if not path.is_file():
+                continue
+            stem = path.stem
+            if stem.endswith(f"!{gist_id}") or any(
+                stem.startswith(f"{name}_") for name in full_names
+            ):
+                _remove(path)
+
+    for folder, suffix in ((CHAT_CONTEXT_DIR, ".txt"), (CHAT_CONFIG_DIR, ".status")):
+        if not folder.exists():
+            continue
+        for path in folder.iterdir():
+            if (
+                path.is_file()
+                and path.suffix == suffix
+                and _installed_gist_id(path.stem) == gist_id
+            ):
+                _remove(path)
+
+    return removed
+
+
 async def api_store_uninstall(request: Request) -> Response:
-    """Uninstall a role installed from the community store."""
+    """Uninstall a role or persona installed from the community store."""
     try:
         payload = await request.json()
     except Exception as exc:
@@ -1732,15 +1921,20 @@ async def api_store_uninstall(request: Request) -> Response:
         return web.json_response(
             {"error": "A valid gist_id is required."}, status=400
         )
-    if kind != "role":
+    if kind not in ("role", "persona"):
         return web.json_response(
             {"error": f"Uninstalling '{kind}' items is not supported."}, status=400
         )
 
-    removed = _uninstall_role(gist_id)
+    if kind == "role":
+        removed = _uninstall_role(gist_id)
+        not_found_msg = "That role is not installed."
+    else:
+        removed = _uninstall_persona(gist_id)
+        not_found_msg = "That persona is not installed."
     if not removed:
         return web.json_response(
-            {"ok": False, "error": "That role is not installed."}, status=404
+            {"ok": False, "error": not_found_msg}, status=404
         )
     return web.json_response({"ok": True, "removed": removed})
 

@@ -17,7 +17,7 @@ For assistance with the prerequisites below, you can refer to YouTube or consult
 ---
 
 ## 🛠️ Installation
-**Tip:** If you encounter errors during installation, ChatGPT and Google Gemini are excellent resources. Simply copy and paste the error message or upload the `vivid.py` file to your preferred AI assistant for quick troubleshooting.
+**Tip:** If you encounter errors during installation, ChatGPT and Google Gemini are excellent resources. Simply copy and paste the error message or upload the `system/` package to your preferred AI assistant for quick troubleshooting.
 
 For quick installation guides for Windows or Linux / macOS please go to the [Vivid Chat App](https://www.youtube.com/@VividChatApp) YouTube channel.
 
@@ -112,8 +112,8 @@ Update the config.yaml file with the following information:
 
 ---
 
-### 5. Run/Restart vivid.py
-Note you must be in the virtual environment `venv`, in order to run vivid.py you should see something like `(venv)` prefixing your command prompt:
+### 5. Run/Restart
+Note you must be in the virtual environment `venv`, in order to run the app you should see something like `(venv)` prefixing your command prompt:
 
 Examples
 #### linux / macOS
@@ -138,7 +138,7 @@ source venv/bin/activate
 to run vivid
 
 ```bash
-python vivid.py
+python -m system
 ```
 
 or you can run these wrapper commands that start venv automatically (easier to do this)
@@ -168,7 +168,7 @@ or something similar
 Vivid Chat automatically preserves conversations and bot configuration across restarts and role/story switches.
 
 - **Multi-Bot Concurrency**: Each bot defined under `TELEGRAM_TOKENS` runs concurrently with its own isolated context, active role/story, and configuration.
-- **Mutual Exclusion Tracking**: No two bots can use the same role or story simultaneously. Active assignments are tracked in `settings/bot_assignments.json`.
+- **Mutual Exclusion Tracking**: No two bots can use the same role or story simultaneously. Active assignments are tracked in `settings/bot_assignments.json`; claims are released when a bot stops or leaves chat/story mode, stale entries are pruned at startup, and the map is rebuilt from the live bots so a lock from an earlier run cannot block a role.
 - **Role/Story Switching & Auto-Reload**:
   - When switching roles or stories, the current conversation context and configuration are automatically saved to disk before loading the target's previous context and status.
   - Role contexts are stored in `chats_stories/chats/chat_context/<role_name>.txt`.
@@ -189,7 +189,7 @@ Vivid Chat automatically preserves conversations and bot configuration across re
   - Session file format: `chats_stories/chats/session/[bot_name]_last_session.json`.
 
 ### Crash Recovery or Vivid Restart
-If `vivid.py` crashes or is restarted, each bot automatically reloads its last session, restoring provider, model, role/story, characters, scenes, and full context.
+If the app crashes or is restarted, each bot automatically reloads its last session, restoring provider, model, role/story, characters, scenes, and full context.
 
 ---
 
@@ -274,12 +274,14 @@ NOTE: commands documentation (this section) may not be the most up to date. For 
 
 ```
 VividChat/
-├── vivid.py
+├── system/            ← all Python code (entry: python -m system)
 ├── requirements.txt
 ├── config.yaml
-├── chats/
-├── roles/
-├── settings/
+├── config.yaml.sample
+├── vlin.sh            ← Linux/macOS launcher
+├── vwin.bat           ← Windows launcher
+├── chats_stories/     ← roles, stories, context, sessions
+├── settings/          ← bot assignments, config
 └── README.md
 ```
 
@@ -376,8 +378,7 @@ To work around this:
 This allows you to:
 
 -   Switch between accounts when limits are reached using `.provider [n]`\
--   Continue conversations seamlessly (context is stored locally in
-    `vivid.py`)
+-   Continue conversations seamlessly (context is stored locally)
 
 ---------------------------------------------------------------------
 
@@ -399,7 +400,7 @@ Example setup:
 -   Create Ollama account(s)\
 -   Generate API key(s)\
 -   Add them to `config.yaml` under `PROVIDERS`\
--   Run vivid.py\
+-   Run `python -m system`\
 -   Switch accounts with `.provider [n]` if limits are reached
 
 ### Running locally 

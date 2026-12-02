@@ -15,7 +15,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
-from vivid import (
+from system import (
     format_context_text,
     parse_context_text,
     get_bot_status_dict,
@@ -29,6 +29,8 @@ from vivid import (
     STORIES_DIR,
     SETTINGS_DIR,
 )
+from system import runner as runner_module
+from system.handlers import sync_mode_ownership
 
 SAMPLE_USER_ASSISTANT_TEXT = """user -----------
 hi clara what is it you do
@@ -204,6 +206,8 @@ async def test_bot_instance_role_and_story_switching():
         success, err = await bot1.switch_story(story_a)
         assert success is True
         assert bot1.active_story == story_a
+        # Entering story mode must hand the chat role back (see switch_story()).
+        assert runner_module.tracker.get_chat_owner(role_a) != "testbot1"
 
         # Bot 2 tries to switch to story A -> should fail
         success, err = await bot2.switch_story(story_a)
@@ -326,6 +330,218 @@ def test_init_state_conflict_resolution():
         print(f"✅ Bot 1 got '{role1}' and Bot 2 automatically resolved to '{bot2.current_role}'!")
 
 
+def test_prune_stale_assignments():
+    print("\n--- Test 6: Pruning Stale Assignments ---")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tracker_file = Path(tmpdir) / "assignments.json"
+        t = BotUsageTracker(tracker_file)
+
+        # Live claim: known bot, role still on disk.
+        t.claim_chat("Clara", "bot1")
+        # Role that was deleted from chats/roles/.
+        t.claim_chat("Deleted_Role", "bot2")
+        # Story that no longer exists on disk.
+        t.claim_story("GoneStory", "bot1")
+        # Claim owned by a bot that is no longer in TELEGRAM_TOKENS.
+        t.active_chats["Ghost_Role"] = "Chat 9"
+        t.save()
+
+        removed = t.prune(
+            known_bots={"bot1", "bot2"},
+            known_roles={"Clara"},
+            known_stories={"LiveStory"},
+        )
+        assert removed == 3, f"Expected 3 pruned entries, got {removed}"
+        assert t.active_chats == {"Clara": "bot1"}, t.active_chats
+        assert t.active_stories == {}, t.active_stories
+
+        # Pruning is persisted, so an unknown bot cannot come back on reload.
+        reloaded = BotUsageTracker(tracker_file)
+        reloaded.load()
+        assert reloaded.get_chat_owner("Deleted_Role") is None
+        assert reloaded.get_chat_owner("Ghost_Role") is None
+        assert reloaded.get_story_owner("GoneStory") is None
+        assert reloaded.get_chat_owner("Clara") == "bot1"
+
+        # No filters -> nothing to do.
+        assert t.prune() == 0
+        # Nothing to prune once the state is clean.
+        assert t.prune(known_bots={"bot1"}, known_roles={"Clara"}) == 0
+
+    print("✅ Stale assignment pruning passed!")
+
+
+def test_rebuild_drops_phantom_locks():
+    print("\n--- Test 7: Rebuild From Live Bot State ---")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tracker_file = Path(tmpdir) / "assignments.json"
+        t = BotUsageTracker(tracker_file)
+
+        # Simulates the leftover "Chat 1" entry that kept a role locked.
+        phantom_role = "Lucille_Blackwood!12cb42f3283180898c29004e2f475bee"
+        t.active_chats[phantom_role] = "Chat 1"
+        t.active_stories["OldStory"] = "Chat 3"
+        t.save()
+        assert t.is_chat_in_use(phantom_role, "Chat 2") is True
+
+        t.rebuild({"Clara": "bot1"}, {"CyberpunkCity": "bot1"})
+
+        assert t.get_chat_owner(phantom_role) is None
+        assert t.is_chat_in_use(phantom_role, "Chat 2") is False
+        assert t.get_story_owner("OldStory") is None
+        assert t.get_chat_owner("Clara") == "bot1"
+        assert t.get_story_owner("CyberpunkCity") == "bot1"
+        assert t.is_chat_in_use("Clara", "bot2") is True  # exclusivity preserved
+
+        reloaded = BotUsageTracker(tracker_file)
+        reloaded.load()
+        assert reloaded.get_chat_owner(phantom_role) is None
+        assert reloaded.get_chat_owner("Clara") == "bot1"
+
+        # Blank role/story names are never written.
+        t.rebuild({"": "bot1", "Clara": "bot1"}, {"": "bot1"})
+        assert "" not in t.active_chats and "" not in t.active_stories
+
+    print("✅ Rebuild from live bot state passed!")
+
+
+async def test_stop_bot_releases_claims():
+    print("\n--- Test 8: Stopping a Bot Releases Its Claims ---")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tracker_file = Path(tmpdir) / "assignments.json"
+        t = BotUsageTracker(tracker_file)
+
+        bot = BotInstance("ghost", "ghost-token")
+        bot.current_role = "Clara"
+        bot.active_story = "CyberpunkCity"
+        t.claim_chat("Clara", bot.name)
+        t.claim_story("CyberpunkCity", bot.name)
+
+        original_tracker = runner_module.tracker
+        runner_module.tracker = t
+        try:
+            assert t.is_chat_in_use("Clara", "bot2") is True
+            await runner_module.stop_bot(bot)
+        finally:
+            runner_module.tracker = original_tracker
+
+        assert t.get_chat_owner("Clara") is None, "stop_bot must release the role"
+        assert t.get_story_owner("CyberpunkCity") is None, "stop_bot must release the story"
+        assert t.is_chat_in_use("Clara", "bot2") is False
+        assert "ghost" not in runner_module.BOT_INSTANCES
+
+    print("✅ stop_bot released the claims!")
+
+
+def test_mode_switch_ownership():
+    print("\n--- Test 9: .mode Ownership Claim/Release ---")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tracker_file = Path(tmpdir) / "assignments.json"
+        t = BotUsageTracker(tracker_file)
+
+        bot1 = BotInstance("bot1", "token1")
+        bot1.current_role = "Clara"
+        bot1.active_story = "CyberpunkCity"
+        t.claim_chat("Clara", bot1.name)
+
+        # chat -> story: the role is handed back, the story is claimed.
+        assert sync_mode_ownership(bot1, "story", t) is None
+        assert t.is_chat_in_use("Clara", "bot2") is False, "story mode must free the role"
+        assert t.get_story_owner("CyberpunkCity") == "bot1"
+
+        # Another bot may now take the freed role.
+        bot2 = BotInstance("bot2", "token2")
+        bot2.current_role = "Clara"
+        assert sync_mode_ownership(bot2, "chat", t) is None
+        assert t.get_chat_owner("Clara") == "bot2"
+
+        # story -> chat for bot1 must be refused while bot2 holds the role.
+        err = sync_mode_ownership(bot1, "chat", t)
+        assert err is not None and "is currently in use by bot `bot2`" in err, err
+        assert t.get_chat_owner("Clara") == "bot2", "a refused switch must not steal the role"
+
+        # chat -> story when another bot holds the story is refused too.
+        bot2.active_story = "CyberpunkCity"
+        err = sync_mode_ownership(bot2, "story", t)
+        assert err is not None and "is currently in use by bot `bot1`" in err, err
+        assert t.get_chat_owner("Clara") == "bot2", "a refused switch must not release the role"
+
+        # A bot with no story just frees its role and claims nothing.
+        bot3 = BotInstance("bot3", "token3")
+        bot3.current_role = "Elena"
+        bot3.active_story = ""
+        t.claim_chat("Elena", bot3.name)
+        assert sync_mode_ownership(bot3, "story", t) is None
+        assert t.get_chat_owner("Elena") is None
+        assert list(t.active_stories) == ["CyberpunkCity"]
+
+    print("✅ .mode claim/release symmetry passed!")
+
+
+async def test_startup_tracker_wiring():
+    print("\n--- Test 10: Startup Load/Prune/Rebuild Wiring ---")
+    shared = runner_module.tracker
+    phantom_role = "Phantom_Role!deadbeef"
+
+    # Two kinds of leftovers: one prune() can judge (role no longer on disk) and
+    # one it must keep (valid role, valid owner) because only the live bots can
+    # say whether the claim is still real.
+    known_roles = sorted(runner_module._known_roles())
+    stale_live_role = known_roles[0] if known_roles else None
+    shared.active_chats[phantom_role] = "Chat 1"
+    if stale_live_role:
+        shared.active_chats[stale_live_role] = "Chat 1"
+    shared.save()
+
+    seen_trackers = []
+
+    async def fake_start_bot(bot, usage_tracker=None):
+        seen_trackers.append(usage_tracker)
+        assert usage_tracker is shared, "start_bot must use the shared tracker"
+        # Bots start from an empty map: a lock from a previous run must not push
+        # a starting bot onto a different role.
+        assert shared.get_chat_owner(phantom_role) is None
+        if stale_live_role:
+            assert shared.get_chat_owner(stale_live_role) is None, (
+                "cold start must not inherit the previous run's claims"
+            )
+        bot.current_mode = "chat"
+        bot.current_role = "Clara"
+        usage_tracker.claim_chat(bot.current_role, bot.name)
+        runner_module.BOT_INSTANCES[bot.name] = bot
+
+    fake_bot = BotInstance("chat1", "tok-chat1")
+    original_start = runner_module.start_bot
+    original_loaded = runner_module._tracker_loaded
+    runner_module.start_bot = fake_start_bot
+    runner_module._tracker_loaded = False
+    try:
+        # run_all_bots would loop forever; the cancel path also exercises shutdown.
+        try:
+            await asyncio.wait_for(runner_module.run_all_bots([fake_bot], None), timeout=1.0)
+        except asyncio.TimeoutError:
+            pass
+    finally:
+        runner_module.start_bot = original_start
+        runner_module._tracker_loaded = original_loaded
+
+    assert seen_trackers, "run_all_bots never started the bot"
+    # rebuild() replaced the map with live state, so the leftovers are gone...
+    assert shared.get_chat_owner(phantom_role) is None, "startup rebuild must drop phantom locks"
+    if stale_live_role:
+        assert shared.get_chat_owner(stale_live_role) is None
+    # ...and shutdown went through stop_bot, which releases the real claim.
+    assert shared.get_chat_owner("Clara") is None, "shutdown must release claims"
+    assert "chat1" not in runner_module.BOT_INSTANCES
+
+    reloaded = BotUsageTracker(SETTINGS_DIR / "bot_assignments.json")
+    reloaded.load()
+    assert phantom_role not in reloaded.active_chats
+    assert "Clara" not in reloaded.active_chats
+
+    print("✅ Startup tracker wiring passed!")
+
+
 async def main_async():
     # Tests claim roles through the real tracker, so preserve the live assignments file.
     assignments_file = SETTINGS_DIR / "bot_assignments.json"
@@ -335,6 +551,11 @@ async def main_async():
         test_usage_tracker()
         test_status_dict_serialization()
         test_init_state_conflict_resolution()
+        test_prune_stale_assignments()
+        test_rebuild_drops_phantom_locks()
+        await test_stop_bot_releases_claims()
+        test_mode_switch_ownership()
+        await test_startup_tracker_wiring()
         await test_bot_instance_role_and_story_switching()
         print("\n🎉 ALL TESTS PASSED SUCCESSFULLY!")
     finally:

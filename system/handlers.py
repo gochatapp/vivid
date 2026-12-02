@@ -55,6 +55,7 @@ from .content import (
     get_character_content,
     get_element_content,
     get_scene_content,
+    get_opening_scene,
 )
 from .bot_instance import (
     BotInstance,
@@ -254,7 +255,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.role i` / `.role image` / `.r i` / `.r image` - List all roles with their images\n"
         "• `.reload` - Reload current role; `.image` - Show role/persona images (chat) or story/character images (story)\n"
         "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
-        "• `.roles` - List all available roles (chat mode only)\n\n"
+        "• `.roles` - List all available roles (chat mode only)\n"
+        "• `.open` - Load opening scene for current role into new conversation\n\n"
         "*Personas (user identity)*\n"
         "• `.persona` / `.per` - List personas; `.persona N` switches persona\n"
         "• `.persona i` / `.persona image` - List all personas with their images\n"
@@ -466,7 +468,12 @@ async def role_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     bot = get_bot(context, update)
-    role_files = sorted(list(CHAT_ROLES_DIR.glob("*.txt")))
+    # Exclude +opening_scene.md sidecars (and legacy .txt ones) from the role
+    # listing so they never show up as separate roles.
+    role_files = sorted(
+        f for f in CHAT_ROLES_DIR.glob("*.txt")
+        if not f.name.endswith(("+opening_scene.md", "+opening_scene.txt"))
+    )
 
     if not context.args:
         text = f"🎭 **Available Roles (Bot: {bot.name}):**\n"
@@ -781,7 +788,10 @@ async def clear_actions(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     bot = get_bot(context, update)
-    first_word = update.message.text.lower().split()[0] if update.message.text else ""
+    words = update.message.text.lower().split() if update.message.text else []
+    first_word = words[0] if words else ""
+    if first_word == "." and len(words) > 1:
+        first_word = f".{words[1]}"
     is_clean = first_word in [".clean", ".cl", "clean", "cl"]
 
     # Preserve the conversation before wiping it from memory and disk.
@@ -898,6 +908,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, inc
     prompt = incoming_text if incoming_text else update.message.text
 
     if not prompt:
+        return
+
+    if await _dispatch_spaced_dot_command(update, context, prompt):
         return
 
     # --- LAZY MODE COMMAND CHECK ---
@@ -1256,6 +1269,39 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_and_log(update, status_text, bot=bot)
 
 
+def sync_mode_ownership(bot, new_mode: str,
+                        usage_tracker: Optional[BotUsageTracker] = None) -> Optional[str]:
+    """Moves a bot's exclusive chat-role/story claim to match ``new_mode``.
+
+    A bot in story mode does not hold a chat role and vice versa, so switching
+    modes has to hand the old claim back. Returns an error message (and changes
+    nothing) when the target role/story is held by another bot, otherwise None.
+    """
+    usage_tracker = usage_tracker or tracker
+
+    if new_mode == "chat":
+        if usage_tracker.is_chat_in_use(bot.current_role, bot.name):
+            owner = usage_tracker.get_chat_owner(bot.current_role)
+            return (
+                f"Role `{format_role_display(bot.current_role)}` is currently in use by bot "
+                f"`{owner}`. No two bots can use the same role or chat."
+            )
+        usage_tracker.release_story(bot.name)
+        usage_tracker.claim_chat(bot.current_role, bot.name)
+        return None
+
+    if bot.active_story and usage_tracker.is_story_in_use(bot.active_story, bot.name):
+        owner = usage_tracker.get_story_owner(bot.active_story)
+        return (
+            f"Story `{bot.active_story}` is currently in use by bot `{owner}`. "
+            f"No two bots can use the same story."
+        )
+    usage_tracker.release_chat(bot.name)
+    if bot.active_story:
+        usage_tracker.claim_story(bot.active_story, bot.name)
+    return None
+
+
 async def mode_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Switches between chat mode (full history) and story mode (assistant only history)."""
     if update.effective_user.id != get_telegram_user_id():
@@ -1267,25 +1313,35 @@ async def mode_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     new_mode = context.args[0].lower()
-    if new_mode in ["chat", "story"]:
-        bot.save_current_context()
-        bot.save_current_status()
-        # Preserve the outgoing conversation before the mode switch reloads context.
-        backup_path = bot.backup_current_history(reason=f"mode:{new_mode}")
-        bot.current_mode = new_mode
-        if new_mode == "chat":
-            bot.load_role_context_and_status(bot.current_role, backup=False)
-            if bot.current_persona:
-                bot.load_persona_context_and_status(bot.current_persona, backup=False)
-        elif new_mode == "story" and bot.active_story:
-            bot.load_story_context_and_status(bot.active_story, backup=False)
-        bot.save_session("last_session")
-        notice = f"✅ Mode switched to `{bot.current_mode}`."
-        if backup_path:
-            notice += f" Backup: `{backup_path.name}`"
-        await reply_transient(update, context, notice)
-    else:
+    if new_mode not in ["chat", "story"]:
         await reply_and_log(update, "❌ Invalid mode. Use `.mode chat` or `.mode story`.", bot=bot)
+        return
+
+    # Exclusive ownership has to follow the mode switch: a bot in story mode
+    # does not hold a chat role, and a bot in chat mode does not hold a story.
+    # Without this the tracker kept locks for a mode the bot had already left,
+    # so the other bots saw a permanent "(in use by ...)" marker.
+    error = sync_mode_ownership(bot, new_mode)
+    if error:
+        await reply_and_log(update, f"❌ {error}", bot=bot)
+        return
+
+    bot.save_current_context()
+    bot.save_current_status()
+    # Preserve the outgoing conversation before the mode switch reloads context.
+    backup_path = bot.backup_current_history(reason=f"mode:{new_mode}")
+    bot.current_mode = new_mode
+    if new_mode == "chat":
+        bot.load_role_context_and_status(bot.current_role, backup=False)
+        if bot.current_persona:
+            bot.load_persona_context_and_status(bot.current_persona, backup=False)
+    elif new_mode == "story" and bot.active_story:
+        bot.load_story_context_and_status(bot.active_story, backup=False)
+    bot.save_session("last_session")
+    notice = f"✅ Mode switched to `{bot.current_mode}`."
+    if backup_path:
+        notice += f" Backup: `{backup_path.name}`"
+    await reply_transient(update, context, notice)
 
 
 async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1978,19 +2034,37 @@ async def _install_role_from_gist(gist_id, gist_root, role_tag_file, status_msg,
     # Read role content
     role_content = role_tag_file.read_text(encoding='utf-8')
 
-    # Look for image files (thumb.md, image_prompt.md)
+    # Look for image files (thumb.md, image_prompt.md) and the opening scene
+    # sidecar. New gists publish opening_scene.md; opening_scene.txt is still
+    # honoured so older gists keep installing their opening scene.
     thumb_md = None
     image_prompt_md = None
+    opening_scene_candidates = {}
     for f in gist_root.rglob("*"):
         if f.is_file():
             if f.name == "thumb.md":
                 thumb_md = f.read_text(encoding='utf-8')
             elif f.name == "image_prompt.md":
                 image_prompt_md = f.read_text(encoding='utf-8')
+            elif f.name in ("opening_scene.md", "opening_scene.txt"):
+                opening_scene_candidates[f.name] = f.read_text(encoding='utf-8')
+
+    opening_scene_content = (
+        opening_scene_candidates.get("opening_scene.md")
+        or opening_scene_candidates.get("opening_scene.txt")
+    )
 
     # Save role text
     role_file = CHAT_ROLES_DIR / f"{full_name}.txt"
     role_file.write_text(role_content, encoding='utf-8')
+
+    # Save opening scene if present
+    if opening_scene_content:
+        # Keep only the narrative scene, discard summary after ---
+        clean_scene = opening_scene_content.split('\n---\n')[0].strip()
+        opening_scene_file = CHAT_ROLES_DIR / f"{full_name}+opening_scene.md"
+        opening_scene_file.write_text(clean_scene, encoding='utf-8')
+        print(f"✅ Saved opening scene: {opening_scene_file.name}")
 
     # Build headers for image downloads
     img_headers = {'User-Agent': 'Mozilla/5.0'}
@@ -2484,6 +2558,61 @@ async def c_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await context_command(update, context)
 
 
+async def open_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Loads the opening scene for the current role, displays it to the user,
+    and adds it to the system prompt context so it's included with the user's reply.
+    Usage: .open
+    """
+    if update.effective_user.id != get_telegram_user_id():
+        return
+
+    bot = get_bot(context, update)
+
+    if bot.current_mode != "chat":
+        await reply_and_log(update, "❌ `.open` only works in chat mode.", bot=bot)
+        return
+
+    if not bot.current_role:
+        await reply_and_log(update, "❌ No active role. Use `.role` to select one first.", bot=bot)
+        return
+
+    opening_scene = get_opening_scene(bot.current_role)
+    if not opening_scene:
+        display_name = format_role_display(bot.current_role)
+        await reply_and_log(update, f"❌ No opening scene found for role `{display_name}`.", bot=bot)
+        return
+
+    # Display the opening scene to the user
+    await reply_and_log(update, f"📖 **Opening Scene:**\n\n{opening_scene}")
+
+    # Add opening scene to the system prompt by updating the system message
+    # This ensures it's sent to the LLM as context with the user's reply
+    if bot.chat_history and bot.chat_history[0].get("role") == "system":
+        # Append opening scene to existing system prompt
+        current_system = bot.chat_history[0]["content"]
+        bot.chat_history[0]["content"] = f"{current_system}\n\n--- OPENING SCENE ---\n{opening_scene}"
+    else:
+        # No system message yet, create one with role content + opening scene
+        role_content = get_role_content(bot.current_role)
+        system_msg = {
+            "role": "system", 
+            "content": f"{role_content}\n\n--- OPENING SCENE ---\n{opening_scene}", 
+            "msg_ids": [], 
+            "is_command": False
+        }
+        if bot.chat_history:
+            bot.chat_history[0] = system_msg
+        else:
+            bot.chat_history = [system_msg]
+
+    bot.save_active_context_and_status()
+    bot.rewrite_log_from_history()
+
+    display_name = format_role_display(bot.current_role)
+    await reply_transient(update, context, f"✅ Opening scene added to context for `{display_name}`. You can now respond to it.")
+
+
 LAZY_COMMAND_MAP = {
     "help": help_command, "h": h_command,
     "role": role_command, "r": r_command, "reload": reload_role_command,
@@ -2508,8 +2637,29 @@ LAZY_COMMAND_MAP = {
     "status": status_command, "s": s_command,
     "resend": resend_last_message, "char": char_command,
     "element": element_command, "el": element_command,
-    "install": install_command
+    "install": install_command,
+    "open": open_command
 }
+
+
+async def _dispatch_spaced_dot_command(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, text: str
+) -> bool:
+    """Dispatch a known dot-command when whitespace follows the dot."""
+    if len(text) < 3 or text[0] != "." or not text[1].isspace():
+        return False
+
+    parts = text[1:].split()
+    if not parts:
+        return False
+
+    handler = LAZY_COMMAND_MAP.get(parts[0].lower())
+    if handler is None:
+        return False
+
+    context.args = parts[1:]
+    await handler(update, context)
+    return True
 
 
 async def handle_failed_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2517,8 +2667,11 @@ async def handle_failed_command(update: Update, context: ContextTypes.DEFAULT_TY
     Catch-all for messages starting with a dot that do not match a
     registered command prefix.
     """
-    bot = get_bot(context, update)
     text = update.message.text
+    if await _dispatch_spaced_dot_command(update, context, text):
+        return
+
+    bot = get_bot(context, update)
     if text.startswith("."):
         error_text = (
             "⚠️ **Unknown Command or Typo Detected**\n"
@@ -2582,6 +2735,7 @@ def setup_handlers(app: Application):
     app.add_handler(PrefixHandler(".", "element", element_command))
     app.add_handler(PrefixHandler(".", "el", element_command))
     app.add_handler(PrefixHandler(".", "install", install_command))
+    app.add_handler(PrefixHandler(".", "open", open_command))
     app.add_handler(MessageHandler(filters.Regex(r"^\.help(\s|$)"), help_command))
     app.add_handler(MessageHandler(filters.Regex(r"^\.h(\s|$)"), h_command))
     app.add_handler(MessageHandler(filters.Regex(r"^\."), handle_failed_command))

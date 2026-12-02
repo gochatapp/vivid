@@ -15,7 +15,7 @@ from pathlib import Path
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from vivid import (
+from system import (
     _install_role_from_gist,
     _install_story_from_gist,
     CHAT_ROLES_DIR,

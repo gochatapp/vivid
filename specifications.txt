@@ -5,11 +5,15 @@ VIVID CHAT TECHNICAL SPECIFICATIONS
 ---------------------------------------
 * Dynamic Multi-Bot Discovery: Bots are discovered dynamically from the `TELEGRAM_TOKENS` mapping in `config.yaml` (`{bot_name: token}`).
 * Multi-Tenancy & Concurrency: All configured bots run concurrently in a single async event loop via `run_all_bots(bot_instances)`. Each bot maintains its own independent `BotInstance` state, context, active role/story, and Telegram updater.
-* Bot CLI Filtering: Optionally pass a bot name as an argument (`python vivid.py chat1`) to run only a single targeted bot.
+* Bot CLI Filtering: Optionally pass a bot name as an argument (`python -m system chat1`) to run only a single targeted bot.
 * Mutual Exclusion & Usage Tracking:
     - `BotUsageTracker` (backed by `settings/bot_assignments.json`) prevents any two bots from using the same chat/role or story at the same time.
     - If a bot attempts to switch to an in-use role or story, the action is rejected with a message showing which bot currently holds it.
     - On startup, if a bot's preferred role or story is already in use by another bot, it automatically falls back to an unassigned role or story.
+    - The tracker is loaded exactly once in `system/runner.py` and shared (same object) with `bot_instance` / `handlers`, so the saved assignments file is authoritative for the whole process.
+    - Stale claims are pruned on load: entries owned by a bot that is no longer in `TELEGRAM_TOKENS`, or naming a role/story that no longer exists on disk, are removed.
+    - At startup the map is cleared before any bot starts (nothing in it can be owned by this process), then rebuilt from live `BotInstance` state once every bot has claimed its role/story, so a lock left over from an earlier run can neither block a role nor push a bot onto a different one.
+    - Claims are released when a bot stops (`stop_bot` → `release_all`) and whenever the mode changes: `.mode story`, `.story` and `switch_story()` release the chat role, while `.mode chat`, `.role` and `switch_role()` release the story.
 * Configuration: Loads from `config.yaml`. Supports path overrides via `config.paths.yaml`.
 * Provider Support:
     - Ollama (Local/Online): AsyncClient handling multiple host URLs and API keys.
