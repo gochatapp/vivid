@@ -256,7 +256,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.reload` - Reload current role; `.image` - Show role/persona images (chat) or story/character images (story)\n"
         "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
         "• `.roles` - List all available roles (chat mode only)\n"
-        "• `.open` - Load opening scene for current role into new conversation\n\n"
+        "• `.open` - Load opening scene for current role into the conversation\n\n"
         "*Personas (user identity)*\n"
         "• `.persona` / `.per` - List personas; `.persona N` switches persona\n"
         "• `.persona i` / `.persona image` - List all personas with their images\n"
@@ -2683,7 +2683,8 @@ async def c_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def open_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Loads the opening scene for the current role, displays it to the user,
-    and adds it to the system prompt context so it's included with the user's reply.
+    and adds it to the conversation as an assistant turn so it is sent to the
+    LLM (and saved to the context file) with the user's next reply.
     Usage: .open
     """
     if update.effective_user.id != get_telegram_user_id():
@@ -2705,34 +2706,48 @@ async def open_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply_and_log(update, f"❌ No opening scene found for role `{display_name}`.", bot=bot)
         return
 
-    # Display the opening scene to the user
-    await reply_and_log(update, f"📖 **Opening Scene:**\n\n{opening_scene}")
+    # Store the scene as a real assistant turn. handle_message sends
+    # `chat_history[1:]` and rebuilds the system prompt from disk on every
+    # turn, so writing into chat_history[0] would never reach the model. An
+    # assistant entry is part of the payload, lands in the context file, and
+    # reloads with the conversation.
+    if not bot.chat_history:
+        bot.chat_history.append({
+            "role": "system",
+            "content": get_role_content(bot.current_role),
+            "msg_ids": [],
+            "is_command": False,
+        })
 
-    # Add opening scene to the system prompt by updating the system message
-    # This ensures it's sent to the LLM as context with the user's reply
-    if bot.chat_history and bot.chat_history[0].get("role") == "system":
-        # Append opening scene to existing system prompt
-        current_system = bot.chat_history[0]["content"]
-        bot.chat_history[0]["content"] = f"{current_system}\n\n--- OPENING SCENE ---\n{opening_scene}"
-    else:
-        # No system message yet, create one with role content + opening scene
-        role_content = get_role_content(bot.current_role)
-        system_msg = {
-            "role": "system", 
-            "content": f"{role_content}\n\n--- OPENING SCENE ---\n{opening_scene}", 
-            "msg_ids": [], 
-            "is_command": False
-        }
-        if bot.chat_history:
-            bot.chat_history[0] = system_msg
-        else:
-            bot.chat_history = [system_msg]
+    last_msg = bot.chat_history[-1]
+    already_loaded = (
+        last_msg.get("role") == "assistant"
+        and last_msg.get("content", "").strip() == opening_scene.strip()
+    )
 
-    bot.save_active_context_and_status()
-    bot.rewrite_log_from_history()
+    if not already_loaded:
+        bot.chat_history.append({
+            "role": "assistant",
+            "content": opening_scene,
+            "msg_ids": [],
+            "is_command": False,
+        })
+
+    # Display the scene to the user. `reply_and_log` saves the session and
+    # attaches the Telegram message ids to the assistant turn added above, so
+    # `.del` / `.clean` can remove it again.
+    await reply_and_log(update, f"📖 **Opening Scene:**\n\n{opening_scene}", bot=bot)
+
+    if not already_loaded:
+        bot.save_active_context_and_status()
+        bot.rewrite_log_from_history()
 
     display_name = format_role_display(bot.current_role)
-    await reply_transient(update, context, f"✅ Opening scene added to context for `{display_name}`. You can now respond to it.")
+    if already_loaded:
+        notice = f"ℹ️ Opening scene already in context for `{display_name}`."
+    else:
+        notice = f"✅ Opening scene added to context for `{display_name}`. You can now respond to it."
+    await reply_transient(update, context, notice)
 
 
 LAZY_COMMAND_MAP = {
