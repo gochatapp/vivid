@@ -45,6 +45,141 @@ async function copyToClipboard(text) {
   }
 }
 
+// ============================================================================
+// URL State Management
+// ============================================================================
+
+const URL_PARAMS = {
+  TYPE: 'type',
+  PAGE: 'page',
+  SORT: 'sort',
+  TAGS: 'tags',
+  CONTRIB: 'contrib',
+  SEARCH: 'search',
+  STATIC: 'static'
+};
+
+const TYPE_MAP = {
+  'role': 'roles',
+  'story': 'stories',
+  'persona': 'personas',
+  'roles': 'roles',
+  'stories': 'stories',
+  'personas': 'personas'
+};
+
+function getUrlParams() {
+  const params = new URLSearchParams(window.location.search);
+  return {
+    type: params.get(URL_PARAMS.TYPE),
+    page: parseInt(params.get(URL_PARAMS.PAGE), 10) || 1,
+    sort: params.get(URL_PARAMS.SORT),
+    tags: params.get(URL_PARAMS.TAGS),
+    contrib: params.get(URL_PARAMS.CONTRIB),
+    search: params.get(URL_PARAMS.SEARCH),
+    static: params.get(URL_PARAMS.STATIC) === '1'
+  };
+}
+
+function applyUrlParams(params) {
+  // Apply type/mode
+  if (params.type && TYPE_MAP[params.type]) {
+    mode = TYPE_MAP[params.type];
+  }
+  
+  // Apply page
+  if (params.page && params.page > 0) {
+    currentPage = params.page;
+  }
+  
+  // Apply sort
+  if (params.sort && sortSel) {
+    const validSorts = Array.from(sortSel.options).map(o => o.value);
+    if (validSorts.includes(params.sort)) {
+      sortOrder = params.sort;
+      sortSel.value = params.sort;
+    }
+  }
+  
+  // Apply tags
+  if (params.tags) {
+    activeTags = params.tags.split(',').map(t => t.trim()).filter(Boolean);
+  }
+  
+  // Apply contributor
+  if (params.contrib) {
+    activeContrib = params.contrib;
+  }
+  
+  // Apply search
+  if (params.search !== null && searchInput) {
+    searchQuery = params.search;
+    searchInput.value = params.search;
+  }
+}
+
+function buildUrlParams() {
+  const params = new URLSearchParams();
+  
+  // Type - only add if not default (roles)
+  const reverseTypeMap = { roles: 'role', stories: 'story', personas: 'persona' };
+  if (mode !== 'roles') {
+    params.set(URL_PARAMS.TYPE, reverseTypeMap[mode]);
+  }
+  
+  // Page - only add if not page 1
+  if (currentPage > 1) {
+    params.set(URL_PARAMS.PAGE, String(currentPage));
+  }
+  
+  // Sort - only add if not default
+  if (sortOrder !== DEFAULT_SORT) {
+    params.set(URL_PARAMS.SORT, sortOrder);
+  }
+  
+  // Tags - only add if any active
+  if (activeTags.length > 0) {
+    params.set(URL_PARAMS.TAGS, activeTags.join(','));
+  }
+  
+  // Contributor - only add if not 'all'
+  if (activeContrib !== 'all') {
+    params.set(URL_PARAMS.CONTRIB, activeContrib);
+  }
+  
+  // Search - only add if not empty
+  if (searchQuery) {
+    params.set(URL_PARAMS.SEARCH, searchQuery);
+  }
+  
+  // Static - preserve if set
+  if (staticBrowser) {
+    params.set(URL_PARAMS.STATIC, '1');
+  }
+  
+  return params.toString();
+}
+
+function updateUrl(replace = true) {
+  const urlParams = buildUrlParams();
+  const newUrl = urlParams ? `${window.location.pathname}?${urlParams}` : window.location.pathname;
+  
+  if (replace) {
+    history.replaceState(null, '', newUrl);
+  } else {
+    history.pushState(null, '', newUrl);
+  }
+}
+
+// Debounce helper for search input
+let searchDebounceTimer = null;
+function debouncedUpdateSearch() {
+  clearTimeout(searchDebounceTimer);
+  searchDebounceTimer = setTimeout(() => {
+    updateUrl(true); // replace for search
+  }, 300);
+}
+
 // normalizeStoreText is a no-op kept so the static browser path still parses
 // the store document uniformly; the legacy owner rewrite was removed.
 function normalizeStoreText(text) {
@@ -99,6 +234,10 @@ document.getElementById("sidebar")?.addEventListener("click", (e) => {
 });
 
 async function load() {
+  // Parse and apply URL parameters FIRST (before rendering)
+  const urlParams = getUrlParams();
+  applyUrlParams(urlParams);
+  
   try {
     if (staticBrowser) {
       document.body.classList.add("static-browser");
@@ -128,6 +267,19 @@ async function load() {
   renderContribs();
   renderTagUI();
   render();
+  
+  // Set up popstate handler AFTER initial render
+  window.onpopstate = () => {
+    const params = getUrlParams();
+    applyUrlParams(params);
+    syncSortOptions();
+    renderContribs();
+    renderTagUI();
+    render();
+  };
+  
+  // Initialize URL with current state (replace to not pollute history on first load)
+  updateUrl(true);
 }
 
 async function refreshInstalled() {
@@ -527,7 +679,12 @@ function renderPager(el, totalPages) {
     b.textContent = label;
     b.disabled = !!opts.disabled;
     if (opts.title) b.title = opts.title;
-    b.onclick = () => { currentPage = page; render(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+    b.onclick = () => { 
+      currentPage = page; 
+      render(); 
+      window.scrollTo({ top: 0, behavior: "smooth" }); 
+      updateUrl(true); // replaceState for page changes
+    };
     return b;
   };
   el.appendChild(mk("‹ Prev", Math.max(1, currentPage - 1), { disabled: currentPage <= 1, title: "Previous page" }));
@@ -591,7 +748,7 @@ function renderContribs() {
     const nameBtn = document.createElement("button");
     nameBtn.className = "contribName";
     nameBtn.textContent = owner === "all" ? "All contributors" : owner;
-    nameBtn.onclick = () => { activeContrib = owner; selectNewestSort(); currentPage = 1; renderContribs(); render(); };
+    nameBtn.onclick = () => { activeContrib = owner; selectNewestSort(); currentPage = 1; renderContribs(); render(); updateUrl(true); };
     wrap.appendChild(nameBtn);
     const sub = document.createElement("div");
     sub.className = "contribLinks";
@@ -627,6 +784,8 @@ function setMode(m) {
   renderContribs();
   renderTagUI();
   render();
+  // Use pushState for type changes so back button navigates between types
+  updateUrl(false);
 }
 
 function allTags() {
@@ -645,6 +804,7 @@ function toggleTag(t) {
   currentPage = 1;
   renderTagUI();
   render();
+  updateUrl(true);
 }
 
 function renderTagUI() {
@@ -677,12 +837,12 @@ function renderTagUI() {
     c.type = "button";
     c.className = "linklike";
     c.textContent = "Clear tags";
-    c.onclick = () => { activeTags = []; selectNewestSort(); currentPage = 1; renderTagUI(); render(); };
+    c.onclick = () => { activeTags = []; selectNewestSort(); currentPage = 1; renderTagUI(); render(); updateUrl(true); };
     tagActive.appendChild(c);
   }
 }
 
-if (searchInput) searchInput.oninput = () => { searchQuery = searchInput.value || ""; selectNewestSort(); currentPage = 1; render(); };
-if (sortSel) sortSel.onchange = () => { sortOrder = sortSel.value; currentPage = 1; render(); };
+if (searchInput) searchInput.oninput = () => { searchQuery = searchInput.value || ""; selectNewestSort(); currentPage = 1; render(); debouncedUpdateSearch(); };
+if (sortSel) sortSel.onchange = () => { sortOrder = sortSel.value; currentPage = 1; render(); updateUrl(true); };
 
 load();
