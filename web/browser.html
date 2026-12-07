@@ -250,6 +250,7 @@
 
   .card .card-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-top: 10px;
     padding-top: 10px;
@@ -283,6 +284,20 @@
     color: #fca5a5;
   }
 
+  /* Characters install as either a role or a persona. The persona option is the
+     secondary action, so it is flat instead of the gradient primary button. */
+  .card .installBtnPersona {
+    background: rgba(59, 130, 246, 0.15);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.35);
+    box-shadow: none;
+  }
+  .card .installBtnPersona:hover {
+    background: rgba(59, 130, 246, 0.28);
+    color: #ffffff;
+    box-shadow: none;
+  }
+
   .card .uninstallBtn {
     flex: 1;
     padding: 8px 12px;
@@ -298,6 +313,12 @@
   .card .uninstallBtn:hover {
     background: rgba(239, 68, 68, 0.25);
     color: #ffffff;
+  }
+  /* Second uninstall target (characters): outlined, so it never reads as the
+     primary destructive action next to it. */
+  .card .uninstallBtnPersona {
+    background: transparent;
+    border-style: dashed;
   }
   .static-browser .card-actions {
     display: none;
@@ -318,7 +339,7 @@
         </div>
         <div>
           <h1 class="text-lg font-bold text-white leading-tight">Browser</h1>
-          <p class="text-xs text-slate-400 hidden sm:block">Explore Roles, Stories & Personas</p>
+          <p class="text-xs text-slate-400 hidden sm:block">Explore Roles, Characters, Stories & Personas</p>
         </div>
       </div>
       <a href="/browser" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-lg transition-all">
@@ -344,6 +365,9 @@
         </button>
         <button id="tabPersonas" class="tab">
           <i class="fa-solid fa-mask w-4"></i> Personas
+        </button>
+        <button id="tabCharacters" class="tab">
+          <i class="fa-solid fa-users w-4"></i> Characters
         </button>
       </nav>
 
@@ -375,7 +399,7 @@
         <div class="bbLeft flex-1 flex items-center gap-3">
           <div class="relative flex-1">
             <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs"></i>
-            <input id="searchInput" type="search" placeholder="Search roles, stories, personas..." autocomplete="off" class="w-full rounded-xl pl-9 pr-3 py-2 text-xs" />
+            <input id="searchInput" type="search" placeholder="Search roles, characters, stories, personas..." autocomplete="off" class="w-full rounded-xl pl-9 pr-3 py-2 text-xs" />
           </div>
           <span id="resultCount" class="text-xs text-slate-400 whitespace-nowrap font-medium"></span>
         </div>
@@ -418,15 +442,19 @@
         <p class="desc"></p>
         <div class="tags"></div>
         <div class="card-actions">
-          <button class="installBtn" hidden>Install</button>
+          <button class="installBtn installBtnRole" hidden>Install as Role</button>
+          <!-- Characters install either way, so their cards show a second pair
+               of buttons; app.js reveals whichever targets are still missing. -->
+          <button class="installBtn installBtnPersona" hidden>Install as Persona</button>
           <span class="installStatus" role="status" aria-live="polite" hidden></span>
-          <button class="uninstallBtn" hidden>Uninstall</button>
+          <button class="uninstallBtn uninstallBtnRole" hidden>Uninstall</button>
+          <button class="uninstallBtn uninstallBtnPersona" hidden>Uninstall Persona</button>
         </div>
       </div>
     </article>
   </template>
 
   <!-- External Script -->
-  <script src="/static/app.js?v=22"></script>
+  <script src="/static/app.js?v=23"></script>
 </body>
 </html>

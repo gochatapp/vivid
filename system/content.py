@@ -15,33 +15,48 @@ from .config import (
     BASE_DIR,
 )
 from .bot_instance import get_current_default_bot
+from .chat_files import find_chat_persona_file, find_chat_role_file
 
 
 def get_role_content(role_name: str) -> str:
     """
-    Reads the persona/role definition from a .txt file.
+    Reads the persona/role definition from a .txt or .md file.
     Returns a fallback string if the role file is missing.
     Supports both local files and Gist-backed files (name!gist_id.txt).
     """
-    role_file = CHAT_ROLES_DIR / f"{role_name}.txt"
-    if role_file.exists():
+    role_file = find_chat_role_file(role_name, CHAT_ROLES_DIR)
+    if role_file:
         content = role_file.read_text(encoding='utf-8').strip()
         if not content:
             return "You are a helpful AI assistant."
+        if role_file.suffix.lower() == ".md":
+            return (
+                "You will answer as the character described in the ROLE section below.\n"
+                "You will not talk as the persona of the user, and you will not speak, "
+                "narrate, think, or act for the user's persona.\n\n"
+                "ROLE:\n"
+                f"{content}"
+            )
         return content
     return "You are a helpful AI assistant."
 
 
 def get_persona_content(persona_name: str) -> str:
     """
-    Reads the persona definition from a .txt file in the personas directory.
+    Reads the persona definition from a .txt or .md file in the personas directory.
     Returns empty string if the persona file is missing.
     """
     if not persona_name:
         return ""
-    persona_file = CHAT_PERSONAS_DIR / f"{persona_name}.txt"
-    if persona_file.exists():
+    persona_file = find_chat_persona_file(persona_name, CHAT_PERSONAS_DIR)
+    if persona_file:
         content = persona_file.read_text(encoding='utf-8').strip()
+        if persona_file.suffix.lower() == ".md":
+            return (
+                "USER PERSONA - context for the user, not a character for you to portray:\n"
+                "You will not answer as this persona or speak dialogue for the user.\n\n"
+                f"{content}"
+            )
         return content
     return ""
 

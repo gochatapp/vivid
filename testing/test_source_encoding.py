@@ -26,7 +26,7 @@ from tools.fix_mojibake import repair_mojibake, strip_icons  # noqa: E402
 
 SKIP_DIRS = {".venv", "__pycache__", ".git", "chats_stories", "settings"}
 TEXT_SUFFIXES = {".py", ".js", ".html", ".css", ".md", ".yaml", ".yml", ".sh", ".bat"}
-TEXT_NAMES = {"vlin.sh", "vwin.bat"}
+TEXT_NAMES = {"zerver.sh", "zerver.bat"}
 
 PASS = 0
 FAIL = 0

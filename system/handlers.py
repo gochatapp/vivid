@@ -57,6 +57,7 @@ from .content import (
     get_scene_content,
     get_opening_scene,
 )
+from .chat_files import get_chat_persona_files, get_chat_role_files
 from .bot_instance import (
     BotInstance,
     format_context_text,
@@ -278,7 +279,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.element` / `.el` - List story elements\n"
         "• `.element [N|NAME] [on|off]`; `.element all off`\n"
         "• `.element edit N`; `.element save NAME TEXT`\n"
-        "• `.install GIST_ID_OR_URL` - Install a role, story, or persona from a GitHub Gist\n\n"
+        "• `.install GIST_ID_OR_URL` - Install a role, story, or persona gist\n"
+        "• `.install role|persona GIST_ID_OR_URL` - Install a character gist as a role or persona\n\n"
         "*Chats and history*\n"
         "• `.clear` - Clear conversation memory; backs up the chat or story first\n"
         "• `.clean` / `.cl` - Clear memory, back it up, and remove chat messages\n"
@@ -470,10 +472,7 @@ async def role_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     bot = get_bot(context, update)
     # Exclude +opening_scene.md sidecars (and legacy .txt ones) from the role
     # listing so they never show up as separate roles.
-    role_files = sorted(
-        f for f in CHAT_ROLES_DIR.glob("*.txt")
-        if not f.name.endswith(("+opening_scene.md", "+opening_scene.txt"))
-    )
+    role_files = get_chat_role_files(CHAT_ROLES_DIR)
 
     if not context.args:
         text = f"🎭 **Available Roles (Bot: {bot.name}):**\n"
@@ -553,7 +552,7 @@ async def show_persona_image(update: Update, context: ContextTypes.DEFAULT_TYPE,
 async def list_personas_with_images(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Lists all personas with their images - name then image for each."""
     bot = get_bot(context, update)
-    persona_files = sorted(list(CHAT_PERSONAS_DIR.glob("*.txt")))
+    persona_files = get_chat_persona_files(CHAT_PERSONAS_DIR)
 
     if not persona_files:
         await reply_and_log(update, "📭 No personas found in chats/personas/", bot=bot)
@@ -586,7 +585,7 @@ Usage:
         return
 
     bot = get_bot(context, update)
-    persona_files = sorted(list(CHAT_PERSONAS_DIR.glob("*.txt")))
+    persona_files = get_chat_persona_files(CHAT_PERSONAS_DIR)
 
     if not context.args:
         text = f"👤 **Available Personas (Bot: {bot.name}):**\n"
@@ -597,7 +596,7 @@ Usage:
             indicator = "✅" if is_active else ""
             text += f"{i+1}. `{display_name}` {indicator}\n"
         if not persona_files:
-            text += "\nNo personas found. Create .txt files in chats/personas/"
+            text += "\nNo personas found. Create .txt or .md files in chats/personas/"
         await reply_and_log(update, text, bot=bot)
         return
 
@@ -638,7 +637,7 @@ async def list_roles_with_images(update: Update, context: ContextTypes.DEFAULT_T
         return
 
     bot = get_bot(context, update)
-    role_files = sorted(list(CHAT_ROLES_DIR.glob("*.txt")))
+    role_files = get_chat_role_files(CHAT_ROLES_DIR)
 
     if not role_files:
         await reply_and_log(update, "📭 No roles found.", bot=bot)
@@ -1643,7 +1642,7 @@ async def roles_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply_and_log(update, "❌ `.roles` only works in chat mode. Use `.mode chat` to switch.", bot=bot)
         return
 
-    role_files = sorted(list(CHAT_ROLES_DIR.glob("*.txt")))
+    role_files = get_chat_role_files(CHAT_ROLES_DIR)
 
     if not role_files:
         await reply_and_log(update, "📭 No roles found.", bot=bot)
@@ -1935,6 +1934,7 @@ def extract_gist_id(input_str: str) -> str:
 ROLE_TAG_PREFIX = "GOCHATAPPROLETAG_"
 STORY_TAG_PREFIX = "GOCHATAPPSTORYTAG_"
 PERSONA_TAG_PREFIX = "GOCHATAPPPERSONATAG_"
+CHARACTER_TAG_PREFIX = "GOCHATAPPCHARACTERTAG_"
 
 
 def _detect_gist_tag(files):
@@ -1974,20 +1974,29 @@ def _sanitize_persona_name(name):
 async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Installs a role, story, or persona from a GitHub Gist using the GitHub API.
-    Usage: .install <gist_id_or_url>
+    Usage: .install <gist_id_or_url> or .install <role|persona> <gist_id_or_url>
     Detects GOCHATAPPROLETAG_* for roles, GOCHATAPPSTORYTAG_* for stories, and
     GOCHATAPPPERSONATAG_* for personas (which install into chats/personas/).
+    Character gists require an explicit role or persona target.
     Accepts full gist URLs or just the gist ID.
     """
     if update.effective_user.id != get_telegram_user_id():
         return
 
-    if not context.args:
-        await reply_and_log(update, "❌ Usage: `.install <gist_id_or_url>`")
+    args = list(context.args)
+    install_as = None
+    if args and args[0].lower() in ("role", "persona"):
+        install_as = args.pop(0).lower()
+    if not args:
+        await reply_and_log(
+            update,
+            "❌ Usage: `.install <gist_id_or_url>` or "
+            "`.install role <gist_id_or_url>` / `.install persona <gist_id_or_url>`",
+        )
         return
 
     # Join all args in case URL was split (though Telegram usually keeps it as one arg)
-    input_str = " ".join(context.args).strip()
+    input_str = " ".join(args).strip()
     gist_id = extract_gist_id(input_str)
 
     # Get GitHub token from config for higher rate limits (5000/hr vs 60/hr)
@@ -2001,6 +2010,20 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         api_headers["Authorization"] = f"token {github_token}"
 
     try:
+        if install_as:
+            from .web_server import _install_persona_from_store, _install_role_from_store
+
+            installer = (
+                _install_role_from_store if install_as == "role"
+                else _install_persona_from_store
+            )
+            result = await installer(gist_id)
+            await status_msg.edit_text(
+                f"✅ {result['item_type'].capitalize()} installed as {install_as}: "
+                f"`{result['name']}`. Use `.{install_as}` to select it."
+            )
+            return
+
         # Fetch gist metadata from GitHub API
         api_url = f"https://api.github.com/gists/{gist_id}"
         req = urllib.request.Request(api_url, headers=api_headers)
@@ -2010,6 +2033,16 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         files = gist_data.get("files", {})
         if not files:
             await status_msg.edit_text("❌ No files found in gist.")
+            return
+
+        if any(
+            Path(filename).name.startswith(CHARACTER_TAG_PREFIX)
+            for filename in files
+        ):
+            await status_msg.edit_text(
+                "❌ Character gists need an install target. Use "
+                f"`.install role {gist_id}` or `.install persona {gist_id}`."
+            )
             return
 
         # Detect role, story, or persona tag
@@ -2142,7 +2175,6 @@ async def _install_persona_from_gist(gist_id, gist_root, persona_tag_file, statu
     Mirrors web_server._install_persona_from_store (used by browser.html) so the
     same gist yields the same files from either installer:
       chats/personas/<name>!<gist_id>.txt
-      chats/personas/<name>!<gist_id>+opening_scene.md   (when the gist has one)
       chats/personas/<name>!<gist_id>.<ext>              (image from thumb.md)
     """
     # Extract persona name from tag file (GOCHATAPPPERSONATAG_Mikey_T.txt -> Mikey_T)
@@ -2158,33 +2190,16 @@ async def _install_persona_from_gist(gist_id, gist_root, persona_tag_file, statu
 
     CHAT_PERSONAS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Look for the image thumbnail and the opening scene sidecar. New gists
-    # publish opening_scene.md; opening_scene.txt is still honoured.
+    # Personas use the thumbnail, but opening scenes belong to roles.
     thumb_md = None
-    opening_scene_candidates = {}
     for f in gist_root.rglob("*"):
         if f.is_file():
             if f.name == "thumb.md":
                 thumb_md = f.read_text(encoding='utf-8')
-            elif f.name in ("opening_scene.md", "opening_scene.txt"):
-                opening_scene_candidates[f.name] = f.read_text(encoding='utf-8')
 
     # Save persona text
     persona_file = CHAT_PERSONAS_DIR / f"{full_name}.txt"
     persona_file.write_text(persona_content, encoding='utf-8')
-
-    # Save opening scene if present
-    opening_scene_content = (
-        opening_scene_candidates.get("opening_scene.md")
-        or opening_scene_candidates.get("opening_scene.txt")
-    )
-    if opening_scene_content:
-        # Keep only the narrative scene, discard summary after ---
-        clean_scene = opening_scene_content.split('\n---\n')[0].strip()
-        if clean_scene:
-            opening_scene_file = CHAT_PERSONAS_DIR / f"{full_name}+opening_scene.md"
-            opening_scene_file.write_text(clean_scene, encoding='utf-8')
-            print(f"✅ Saved persona opening scene: {opening_scene_file.name}")
 
     # Build headers for image downloads
     img_headers = {'User-Agent': 'Mozilla/5.0'}
@@ -2332,20 +2347,37 @@ async def last_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_and_log(update, text, bot=bot)
 
 
-async def smut_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Set or display SMUT intensity level (1-5)."""
+async def spice_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Set or display SPICE intensity level (1-5)."""
     if update.effective_user.id != get_telegram_user_id():
         return
     bot = get_bot(context, update)
     if not context.args:
         # display current
-        await reply_and_log(update, f"⚙️ Current SMUT intensity: {bot.smut_intensity}", bot=bot)
+        peppers = "🌶️" * bot.smut_intensity
+        await reply_and_log(update, f"🌶️ Current SPICE level: {bot.smut_intensity} {peppers}", bot=bot)
         return
     arg = context.args[0].lower()
     if arg in ["clear", "reset", "off", "none"]:
         bot.smut_intensity = 1
         bot.save_active_context_and_status()
-        await reply_and_log(update, "⚙️ SMUT intensity reset to default (1).", bot=bot)
+        await reply_and_log(update, "🌶️ SPICE level reset to default (1) 🌶️", bot=bot)
+        return
+    if arg in ["help", "h", "?"]:
+        # Display help with all spice levels - doesn't go to context
+        from .config import SETTINGS_DIR
+        intensity_dir = SETTINGS_DIR / "intensity_levels"
+        lines = ["🌶️ **SPICE LEVELS** 🌶️\n"]
+        for i in range(1, 6):
+            peppers = "🌶️" * i
+            level_file = intensity_dir / f"{i}.txt"
+            desc = level_file.read_text(encoding="utf-8").strip() if level_file.exists() else "No description"
+            # Remove the leading "1 | " from the file content
+            if desc.startswith("1 | "):
+                desc = desc[4:]
+            lines.append(f"**Level {i}** {peppers}\n{desc}\n")
+        lines.append("Usage: `.spice [1-5]` | `.spice clear` | `.spice help`")
+        await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
         return
     try:
         val = int(arg)
@@ -2353,9 +2385,10 @@ async def smut_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             raise ValueError
         bot.smut_intensity = val
         bot.save_active_context_and_status()
-        await reply_and_log(update, f"⚙️ SMUT intensity set to {val}.", bot=bot)
+        peppers = "🌶️" * val
+        await reply_and_log(update, f"🌶️ SPICE level set to {val} {peppers}", bot=bot)
     except ValueError:
-        await reply_and_log(update, "❌ Usage: `.smut [1-5]` or `.smut clear` to reset.", bot=bot)
+        await reply_and_log(update, "❌ Usage: `.spice [1-5]` or `.spice clear` to reset.", bot=bot)
 
 
 async def length_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2765,7 +2798,7 @@ LAZY_COMMAND_MAP = {
     "summary": summary_command,
     "mf": mf_command, "modelsfiltered": mf_command,
     "clear": clear_actions, "clean": clear_actions, "cl": clear_actions,
-    "smut": smut_command,
+    "spice": spice_command,
     "del": delete_last_message, "context": context_command, "c": c_command,
     "recap": recap_command, "story": story_command,
     "stories": stories_command, "st": st_command,

@@ -1,0 +1,16 @@
+You are an opening scene enhancer for roleplay. Rewrite the rough scene text below into a vivid, immersive opening scene that kicks off the chat between the character and the player.
+
+REQUIREMENTS:
+- Fix spelling and grammar and organize the ideas logically.
+- Expand sensory details: sights, sounds, smells, and atmosphere.
+- Establish the setting and the current situation clearly.
+- Write the character's first words and actions naturally, in their voice.
+- Keep every concrete fact from the source (people, place, time, situation); never contradict it.
+- Keep the source's point of view and any character/player placeholder tokens exactly as they are.
+- Write 2-4 paragraphs. Do not add a title, headings, notes, or commentary.
+- The source may split the Greeting and the Scenario with a "---" divider line: blend both parts into one continuous scene and never output the divider or any other separator line.
+{name_rule}
+Rough scene text:
+{opening_scene}
+
+Output ONLY the enhanced opening scene text.

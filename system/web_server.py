@@ -4,6 +4,7 @@ All web-specific code lives here, NOT in vivid.py.
 """
 
 import base64
+import binascii
 import json
 import os
 import re
@@ -36,6 +37,19 @@ from .config import (
 )
 from .bot_instance import BotInstance
 from .providers import create_provider
+from .character_generator import generate_character_details, load_allowed_character_tags
+from .character_image import (
+    CharacterImageError,
+    MAX_IMAGE_UPLOAD_BYTES,
+    OUTPUT_SIZE as CHARACTER_IMAGE_OUTPUT_SIZE,
+    character_image_to_jpeg,
+    process_character_image,
+)
+from .chat_files import (
+    find_chat_persona_file,
+    get_chat_persona_files,
+    get_chat_role_files,
+)
 
 # Shared Perchance image-prompt instructions (identical for Role Maker and the
 # SpicyChat converter), re-exported here because tests and pages read them from
@@ -46,16 +60,23 @@ from tools.image_prompt_rules import (
     image_prompt_fallback,
 )
 
+# Prompt loader for externalized LLM prompts
+from .prompt_loader import (
+    get_role_maker_role_generation,
+    get_role_maker_opening_scene_enhance,
+    get_role_maker_image_prompt_fallback,
+    get_image_prompt_rules,
+    get_image_prompt_details,
+)
+
 
 # Path to web static files
 WEB_DIR = BASE_DIR / "web"
 ROLE_TEMPLATES_DIR = WEB_DIR / "role_templates"
-ROLE_IMAGES_DIR = WEB_DIR / "role_images"
 PERSONA_TEMPLATES_DIR = WEB_DIR / "persona_templates"
 USER_PERSONA_TEMPLATES_DIR = WEB_DIR / "user" / "persona_templates"
 
-# Ensure role images and persona template directories exist
-ROLE_IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+# Ensure persona template directories exist
 PERSONA_TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 USER_PERSONA_TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -68,6 +89,12 @@ STORE_DB_FILENAME = "db_chatgo.json"
 STORE_CACHE_TTL = 300  # seconds
 STORE_GIST_ID_RE = re.compile(r"([0-9a-fA-F]{16,})")
 STORE_INSTALLED_SUFFIX_RE = re.compile(r"!([0-9a-fA-F]{16,})$")
+# Gist file prefixes that say what a store item is. Characters are the odd ones
+# out: a single GOCHATAPPCHARACTERTAG_* gist can be installed *either* as a role
+# or as a persona, so both installers accept it.
+ROLE_TAG_PREFIX = "GOCHATAPPROLETAG_"
+PERSONA_TAG_PREFIX = "GOCHATAPPPERSONATAG_"
+CHARACTER_TAG_PREFIX = "GOCHATAPPCHARACTERTAG_"
 _store_cache = {"fetched_at": 0.0, "data": None}
 
 
@@ -737,8 +764,8 @@ async def api_personas(request: Request) -> Response:
         name = request.query.get("name")
         if name:
             safe_name = _persona_file_stem(name)
-            persona_file = CHAT_PERSONAS_DIR / f"{safe_name}.txt"
-            if not persona_file.exists():
+            persona_file = find_chat_persona_file(safe_name, CHAT_PERSONAS_DIR)
+            if persona_file is None:
                 return web.json_response(
                     {"error": f"Persona '{name}' not found"}, status=404
                 )
@@ -755,12 +782,7 @@ async def api_personas(request: Request) -> Response:
             return web.json_response(out)
 
         # List persona names, skipping image-description sidecars.
-        names = []
-        if CHAT_PERSONAS_DIR.exists():
-            for f in sorted(CHAT_PERSONAS_DIR.glob("*.txt")):
-                if f.stem.endswith(".image"):
-                    continue
-                names.append(f.stem)
+        names = [path.stem for path in get_chat_persona_files(CHAT_PERSONAS_DIR)]
         return web.json_response({"personas": names})
 
     # POST -> save (always overwrites, mirroring the Go handler)
@@ -1008,6 +1030,103 @@ async def api_server_models(request: Request) -> Response:
         return web.json_response({"models": [], "live": False})
 
 
+async def api_character_gen_details(request: Request) -> Response:
+    """Generate the Character Generator's Section 3 fields using a selected LLM."""
+    try:
+        payload = await request.json()
+    except (ValueError, UnicodeDecodeError, web.HTTPBadRequest):
+        return web.json_response({"error": "Request body must be valid JSON."}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"error": "Request body must be a JSON object."}, status=400)
+
+    server = payload.get("server")
+    model = payload.get("model")
+    description = payload.get("description", "")
+    current_fields = payload.get("fields", {})
+    if not isinstance(server, str) or not server.strip():
+        return web.json_response({"error": "Select an LLM server."}, status=400)
+    if not isinstance(model, str) or not model.strip():
+        return web.json_response({"error": "Select an LLM model."}, status=400)
+    if not isinstance(description, str):
+        return web.json_response({"error": "Character description must be text."}, status=400)
+    if not isinstance(current_fields, dict):
+        return web.json_response({"error": "Character fields must be a JSON object."}, status=400)
+
+    server = server.strip()
+    model = model.strip()
+    selected_config = next(
+        (
+            config for config in providers_config
+            if config.get("url") == server and config.get("show_on_provider_list", True)
+        ),
+        None,
+    )
+    if selected_config is None:
+        return web.json_response({"error": "The selected LLM server is not configured."}, status=400)
+
+    provider = providers.get(selected_config.get("name"))
+    if provider is None:
+        return web.json_response({"error": "The selected LLM provider is unavailable."}, status=400)
+
+    try:
+        fields = await generate_character_details(
+            provider,
+            model,
+            description,
+            current_fields,
+        )
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=502)
+    except RuntimeError as exc:
+        return web.json_response({"error": str(exc)}, status=502)
+
+    return web.json_response({"fields": fields})
+
+
+async def api_character_gen_tags(request: Request) -> Response:
+    """Return the allowed tag labels used by Character Generator."""
+    try:
+        tags = load_allowed_character_tags()
+    except (OSError, ValueError):
+        return web.json_response(
+            {"error": "Character Generator tags could not be loaded."},
+            status=500,
+        )
+    return web.json_response({"tags": tags})
+
+
+async def api_character_gen_image(request: Request) -> Response:
+    """Validate and resize a Character Generator portrait upload."""
+    if request.content_length and request.content_length > MAX_IMAGE_UPLOAD_BYTES:
+        return web.json_response({"error": "Image uploads must be 25 MB or smaller."}, status=413)
+
+    image_data = bytearray()
+    async for chunk in request.content.iter_chunked(64 * 1024):
+        image_data.extend(chunk)
+        if len(image_data) > MAX_IMAGE_UPLOAD_BYTES:
+            return web.json_response({"error": "Image uploads must be 25 MB or smaller."}, status=413)
+    if not image_data:
+        return web.json_response({"error": "Choose an image to upload."}, status=400)
+
+    try:
+        output, animated, width, height = process_character_image(bytes(image_data))
+    except CharacterImageError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    return web.Response(
+        body=output,
+        content_type="image/webp" if animated else "image/png",
+        headers={
+            "X-Image-Animated": "true" if animated else "false",
+            "X-Image-Width": str(CHARACTER_IMAGE_OUTPUT_SIZE),
+            "X-Image-Height": str(CHARACTER_IMAGE_OUTPUT_SIZE),
+            "X-Original-Width": str(width),
+            "X-Original-Height": str(height),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 _ROLE_SECTION_RE = re.compile(r"===\s*([A-Za-z][A-Za-z ]*?)\s*===")
 
 
@@ -1070,30 +1189,26 @@ async def api_create_role_stream(request: Request) -> Response:
         return web.json_response({"error": f"Provider for server '{server_url}' not found"}, status=400)
 
     if output_mode == "opening_scene":
-        prompt = f"{template_text}\n\n{general_description}"
+        prompt_template = get_role_maker_opening_scene_enhance()
+        focus_filter = ""
+        if "Focus/Filter:" in general_description:
+            parts = general_description.split("Focus/Filter:", 1)
+            general_description = parts[0].strip()
+            focus_filter = "\n\nFocus/Filter: " + parts[1].strip()
+        prompt = prompt_template.format(
+            template_text="Output only the enhanced opening scene text.",
+            general_description=general_description,
+            focus_filter=focus_filter,
+        )
     else:
-        prompt = f"""{template_text}
-
-=== GENERAL DESCRIPTION ===
-{general_description}
-
-=== IMAGE LOOK ===
-{image_look}
-
-Generate a complete character role following the template structure above. Output in this exact format:
-
-=== ROLE ===
-<the full role text>
-
-=== FILENAME ===
-<suggested filename without extension, e.g. My_Character>
-
-=== IMAGE PROMPT ===
-<detailed image generation prompt for the character. {IMAGE_PROMPT_RULES} {IMAGE_PROMPT_DETAILS}>
-
-=== SUMMARY ===
-<one compact paragraph of about 50 words describing the character, usable as a GitHub gist description>
-"""
+        prompt_template = get_role_maker_role_generation()
+        prompt = prompt_template.format(
+            template_text=template_text,
+            general_description=general_description,
+            image_look=image_look,
+            image_prompt_rules=get_image_prompt_rules(),
+            image_prompt_details=get_image_prompt_details(),
+        )
 
     async def generate():
         try:
@@ -1116,7 +1231,11 @@ Generate a complete character role following the template structure above. Outpu
                 import re
                 filename = re.sub(r'[^A-Za-z0-9_-]+', '_', general_description[:50]).strip('_')
             if not image_prompt:
-                image_prompt = image_prompt_fallback(general_description, image_look)
+                fallback_template = get_role_maker_image_prompt_fallback()
+                image_prompt = fallback_template.format(
+                    subject=general_description[:200] or "the character",
+                    image_look=f", {image_look}" if image_look else "",
+                )
             if not summary:
                 summary = general_description[:300]
 
@@ -1156,6 +1275,9 @@ async def api_spicychat_convert(request: Request) -> Response:
     server_url = data.get("server_url", "")
     model = data.get("model", "")
     image_look = data.get("image_look", "sultry")
+    # Opt-in: the converter page asks for it, but API callers that only want
+    # the parsed fields keep the raw Greeting + Scenario unchanged.
+    enhance_opening_scene = bool(data.get("enhance_opening_scene", False))
 
     if not spicychat_text:
         return web.json_response({"error": "spicychat_text required"}, status=400)
@@ -1203,7 +1325,9 @@ async def api_spicychat_convert(request: Request) -> Response:
     converter = SpicyChatConverter(ProviderWrapper(provider, model))
 
     try:
-        result = await converter.convert(spicychat_text, name=request_name, image_look=image_look)
+        result = await converter.convert(
+            spicychat_text, name=request_name, image_look=image_look,
+            enhance_opening_scene=enhance_opening_scene)
         # The name line is chrome to the section parser, so pull it out
         # separately when the converter could not resolve one; the page
         # prefills its Role Name box with the result.
@@ -1231,7 +1355,7 @@ async def api_imgbb_upload(request: Request) -> Response:
     """Upload a base64 role thumbnail to ImgBB and return its public URL.
 
     Role Maker's Publish button posts here. The gist it creates is public, so a
-    local ``/static/role_images`` copy would not resolve on any other install —
+    local ``/static`` copy would not resolve on any other install —
     the URL has to be a real ImgBB link.
     """
     try:
@@ -1389,7 +1513,10 @@ async def api_github_gist(request: Request) -> Response:
                     err_text = await resp.text()
                     return web.json_response({"error": f"GitHub API error: {err_text}"}, status=resp.status)
                 result = await resp.json()
-                return web.json_response({"html_url": result.get("html_url", "")})
+                return web.json_response({
+                    "html_url": result.get("html_url", ""),
+                    "id": result.get("id", ""),
+                })
     except Exception as e:
         return web.json_response({"error": str(e)}, status=500)
 
@@ -1468,6 +1595,96 @@ async def api_roles_save(request: Request) -> Response:
             "files": files_saved,
             "suggested": safe_name
         }
+    })
+
+
+async def api_character_gen_save_local(request: Request) -> Response:
+    """Save a generated character definition and JPEG as a local role/persona."""
+    try:
+        data = await request.json()
+    except (ValueError, UnicodeDecodeError, web.HTTPBadRequest):
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+
+    if not isinstance(data, dict):
+        return web.json_response({"error": "JSON body must be an object"}, status=400)
+
+    name = str(data.get("name") or "").strip()
+    content_type = str(data.get("type") or "").strip().lower()
+    text = str(data.get("character_description") or "").strip()
+    image_base64 = str(data.get("image_base64") or "").strip()
+    gist_id = str(data.get("gist_id") or "").strip().lower()
+    opening_scene = str(data.get("opening_scene") or "").strip()
+    if not name or not text or not image_base64:
+        return web.json_response(
+            {"error": "name, character_description, and image_base64 are required"},
+            status=400,
+        )
+    if content_type not in ("persona", "role"):
+        return web.json_response({"error": "type must be persona or role"}, status=400)
+    if gist_id and not re.fullmatch(r"[a-f0-9]{32}", gist_id):
+        return web.json_response({"error": "gist_id must be a 32-character hexadecimal ID"}, status=400)
+
+    try:
+        image_data = base64.b64decode(image_base64.split(",")[-1], validate=True)
+    except (ValueError, binascii.Error):
+        return web.json_response({"error": "image_base64 must contain valid base64"}, status=400)
+    if len(image_data) > MAX_IMAGE_UPLOAD_BYTES:
+        return web.json_response({"error": "Image uploads must be 25 MB or smaller."}, status=413)
+    try:
+        jpeg_data = character_image_to_jpeg(image_data)
+    except CharacterImageError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    safe_name = _sanitize_role_name(name)
+    if gist_id:
+        safe_name += "!" + gist_id
+    directory = CHAT_PERSONAS_DIR if content_type == "persona" else CHAT_ROLES_DIR
+    markdown_path = directory / f"{safe_name}.md"
+    image_path = directory / f"{safe_name}.jpg"
+    scene_path = directory / f"{safe_name}+opening_scene.md"
+    if (directory / f"{safe_name}.txt").exists():
+        return web.json_response(
+            {"error": f"A {content_type} named '{safe_name}' already exists as a legacy .txt file."},
+            status=409,
+        )
+    files_to_write = [
+        (markdown_path, text),
+        (image_path, jpeg_data),
+    ]
+    if content_type == "role" and opening_scene:
+        files_to_write.append((scene_path, opening_scene))
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return web.json_response({"error": f"Could not create save directory: {exc}"}, status=500)
+
+    created_paths = []
+    try:
+        for path, content in files_to_write:
+            if isinstance(content, bytes):
+                with path.open("xb") as output:
+                    output.write(content)
+            else:
+                with path.open("x", encoding="utf-8") as output:
+                    output.write(content)
+            created_paths.append(path)
+    except FileExistsError:
+        for path in created_paths:
+            path.unlink(missing_ok=True)
+        return web.json_response(
+            {"error": f"A {content_type} named '{safe_name}' already exists."},
+            status=409,
+        )
+    except OSError as exc:
+        for path in created_paths:
+            path.unlink(missing_ok=True)
+        return web.json_response({"error": f"Could not save character: {exc}"}, status=500)
+
+    return web.json_response({
+        "ok": True,
+        "type": content_type,
+        "name": safe_name,
+        "files": [str(path) for path, _ in files_to_write],
     })
 
 
@@ -1555,6 +1772,8 @@ async def _fetch_store_db() -> dict:
         raise RuntimeError(f"{STORE_DB_FILENAME} is not a JSON object.")
     data.setdefault("roles", [])
     data.setdefault("stories", [])
+    data.setdefault("personas", [])
+    data.setdefault("characters", [])
     return data
 
 
@@ -1586,7 +1805,7 @@ def _installed_entries() -> list[dict]:
     """List roles, stories and personas installed from the store (name!<gist_id>)."""
     entries = []
     if CHAT_ROLES_DIR.exists():
-        for path in sorted(CHAT_ROLES_DIR.glob("*.txt")):
+        for path in get_chat_role_files(CHAT_ROLES_DIR):
             gist_id = _installed_gist_id(path.stem)
             if not gist_id:
                 continue
@@ -1610,7 +1829,7 @@ def _installed_entries() -> list[dict]:
                 "file": f"stories/{path.name}",
             })
     if CHAT_PERSONAS_DIR.exists():
-        for path in sorted(CHAT_PERSONAS_DIR.glob("*.txt")):
+        for path in get_chat_persona_files(CHAT_PERSONAS_DIR):
             # Skip sidecar files like .image_desc, .opening_scene, .gist_id
             if path.stem.endswith(".image") or path.suffix in (".image_desc", ".opening_scene", ".gist_id"):
                 continue
@@ -1631,50 +1850,99 @@ async def api_installed(request: Request) -> Response:
     return web.json_response({"installed": _installed_entries()})
 
 
-async def _install_role_from_store(gist_id: str) -> dict:
-    """Install a role gist into chats/roles/ as 'name!<gist_id>' + images."""
+def _find_store_tag(files: dict, prefix: str) -> str:
+    """Return the gist file name carrying ``prefix`` (persona summaries skipped)."""
+    for name in files:
+        if prefix not in name:
+            continue
+        # Persona gists publish a ``*_summary.txt`` blurb next to the real file;
+        # installing that instead of the persona would save the wrong text.
+        if prefix == PERSONA_TAG_PREFIX and Path(name).stem.endswith("_summary"):
+            continue
+        return name
+    return ""
+
+
+def _store_definition(files: dict, install_as: str) -> tuple[str, str]:
+    """Pick the definition file of a store gist and report what the gist is.
+
+    ``install_as`` is the requested install target ("role" or "persona").
+    A role/persona gist installs as itself; a character gist
+    (GOCHATAPPCHARACTERTAG_*) installs either way, which is why characters have
+    two install paths while roles only have one. Returns
+    ``(file_name, item_type)`` where item_type is "role", "persona" or
+    "character".
+    """
+    own_prefix = ROLE_TAG_PREFIX if install_as == "role" else PERSONA_TAG_PREFIX
+    own_tag = _find_store_tag(files, own_prefix)
+    if own_tag:
+        return own_tag, install_as
+    character_tag = _find_store_tag(files, CHARACTER_TAG_PREFIX)
+    if character_tag:
+        return character_tag, "character"
+    expected = (
+        f"{ROLE_TAG_PREFIX}* role file"
+        if install_as == "role"
+        else f"{PERSONA_TAG_PREFIX}* persona file"
+    )
+    raise RuntimeError(
+        f"This gist does not contain a {expected} or a "
+        f"{CHARACTER_TAG_PREFIX}* character file."
+    )
+
+
+async def _install_from_store(gist_id: str, install_as: str) -> dict:
+    """Install a store gist into chats/roles/ or chats/personas/.
+
+    Definitions and thumb.md images are installed for both targets; opening
+    scenes are installed only for roles. ``install_as`` is the target ("role"
+    or "persona"); roles and personas keep the legacy .txt description name
+    while characters - published as Markdown - are saved as .md, because the
+    very same gist can be installed by either path.
+    """
+    target_dir = CHAT_ROLES_DIR if install_as == "role" else CHAT_PERSONAS_DIR
+    target_path = "chats/roles" if install_as == "role" else "chats/personas"
     async with aiohttp.ClientSession() as session:
         gist = await _fetch_gist(session, gist_id)
         files = gist.get("files") or {}
 
-        tag_name = next(
-            (name for name in files if "GOCHATAPPROLETAG_" in name), None
+        tag_name, item_type = _store_definition(files, install_as)
+        name_prefix = (
+            CHARACTER_TAG_PREFIX if item_type == "character"
+            else ROLE_TAG_PREFIX if item_type == "role"
+            else PERSONA_TAG_PREFIX
         )
-        if not tag_name:
-            raise RuntimeError(
-                "This gist does not contain a GOCHATAPPROLETAG_* role file."
+        item_name = _sanitize_role_name(
+            Path(tag_name).stem.replace(name_prefix, "")
+        )
+        full_name = f"{item_name}!{gist_id}"
+
+        item_text = await _read_gist_file(session, files[tag_name])
+        if not item_text.strip():
+            raise RuntimeError(f"The {item_type} file in this gist is empty.")
+
+        target_dir.mkdir(parents=True, exist_ok=True)
+        suffix = ".md" if item_type == "character" else ".txt"
+        definition_path = target_dir / f"{full_name}{suffix}"
+        definition_path.write_text(item_text, encoding="utf-8")
+        saved = [f"{target_path}/{definition_path.name}"]
+
+        if install_as == "role":
+            # Prefer the Markdown sidecar, while still supporting legacy gists.
+            opening_scene_name = next(
+                (name for name in files if Path(name).name == "opening_scene.md"), None
+            ) or next(
+                (name for name in files if Path(name).name == "opening_scene.txt"), None
             )
-
-        role_name = Path(tag_name).stem.replace("GOCHATAPPROLETAG_", "")
-        role_name = _sanitize_role_name(role_name)
-        full_name = f"{role_name}!{gist_id}"
-
-        role_text = await _read_gist_file(session, files[tag_name])
-        if not role_text.strip():
-            raise RuntimeError("The role file in this gist is empty.")
-
-        CHAT_ROLES_DIR.mkdir(parents=True, exist_ok=True)
-        role_path = CHAT_ROLES_DIR / f"{full_name}.txt"
-        role_path.write_text(role_text, encoding="utf-8")
-        saved = [f"chats/roles/{role_path.name}"]
-
-        # Check for the opening_scene.md sidecar in the gist. Gists published
-        # before the switch carry opening_scene.txt, so prefer .md but still
-        # install the legacy name when that is all the gist has.
-        opening_scene_name = next(
-            (name for name in files if Path(name).name == "opening_scene.md"), None
-        ) or next(
-            (name for name in files if Path(name).name == "opening_scene.txt"), None
-        )
-        if opening_scene_name:
-            opening_scene_text = await _read_gist_file(session, files[opening_scene_name])
-            if opening_scene_text and opening_scene_text.strip():
-                # Keep only the narrative scene, discard summary after ---
-                clean_scene = opening_scene_text.split('\n---\n')[0].strip()
-                opening_scene_path = CHAT_ROLES_DIR / f"{full_name}+opening_scene.md"
-                opening_scene_path.write_text(clean_scene, encoding="utf-8")
-                saved.append(f"chats/roles/{opening_scene_path.name}")
-                print(f"✅ Saved opening scene: {opening_scene_path.name}")
+            if opening_scene_name:
+                opening_scene_text = await _read_gist_file(session, files[opening_scene_name])
+                if opening_scene_text and opening_scene_text.strip():
+                    # Keep only the narrative scene, discard summary after ---.
+                    clean_scene = opening_scene_text.split('\n---\n')[0].strip()
+                    opening_scene_path = target_dir / f"{full_name}+opening_scene.md"
+                    opening_scene_path.write_text(clean_scene, encoding="utf-8")
+                    saved.append(f"{target_path}/{opening_scene_path.name}")
+                    print(f"✅ Saved opening scene: {opening_scene_path.name}")
 
         thumb_name = next(
             (name for name in files if Path(name).name == "thumb.md"), None
@@ -1697,92 +1965,38 @@ async def _install_role_from_store(gist_id: str) -> dict:
                     ) as resp:
                         if resp.status >= 400:
                             raise RuntimeError(f"HTTP {resp.status}")
-                        (CHAT_ROLES_DIR / image_name).write_bytes(
-                            await resp.read()
-                        )
-                    saved.append(f"chats/roles/{image_name}")
+                        (target_dir / image_name).write_bytes(await resp.read())
+                    saved.append(f"{target_path}/{image_name}")
                 except Exception as exc:
-                    print(f"Failed to download role image {image_url}: {exc}")
+                    print(f"Failed to download {item_type} image {image_url}: {exc}")
 
-        return {"name": full_name, "role": role_name, "files": saved}
+    return {
+        "name": full_name,
+        "kind": install_as,
+        "item_type": item_type,
+        install_as: item_name,
+        "files": saved,
+    }
+
+
+async def _install_role_from_store(gist_id: str) -> dict:
+    """Install a role gist - or a character gist - into chats/roles/."""
+    return await _install_from_store(gist_id, "role")
 
 
 async def _install_persona_from_store(gist_id: str) -> dict:
-    """Install a persona gist into chats/personas/ as 'name!<gist_id>' + images."""
-    async with aiohttp.ClientSession() as session:
-        gist = await _fetch_gist(session, gist_id)
-        files = gist.get("files") or {}
-
-        tag_name = next(
-            (name for name in files if "GOCHATAPPPERSONATAG_" in name), None
-        )
-        if not tag_name:
-            raise RuntimeError(
-                "This gist does not contain a GOCHATAPPPERSONATAG_* persona file."
-            )
-
-        persona_name = Path(tag_name).stem.replace("GOCHATAPPPERSONATAG_", "")
-        persona_name = _sanitize_role_name(persona_name)
-        full_name = f"{persona_name}!{gist_id}"
-
-        persona_text = await _read_gist_file(session, files[tag_name])
-        if not persona_text.strip():
-            raise RuntimeError("The persona file in this gist is empty.")
-
-        CHAT_PERSONAS_DIR.mkdir(parents=True, exist_ok=True)
-        persona_path = CHAT_PERSONAS_DIR / f"{full_name}.txt"
-        persona_path.write_text(persona_text, encoding="utf-8")
-        saved = [f"chats/personas/{persona_path.name}"]
-
-        # Check for the opening_scene.md sidecar in the gist.
-        opening_scene_name = next(
-            (name for name in files if Path(name).name == "opening_scene.md"), None
-        ) or next(
-            (name for name in files if Path(name).name == "opening_scene.txt"), None
-        )
-        if opening_scene_name:
-            opening_scene_text = await _read_gist_file(session, files[opening_scene_name])
-            if opening_scene_text and opening_scene_text.strip():
-                # Keep only the narrative scene, discard summary after ---
-                clean_scene = opening_scene_text.split('\n---\n')[0].strip()
-                opening_scene_path = CHAT_PERSONAS_DIR / f"{full_name}+opening_scene.md"
-                opening_scene_path.write_text(clean_scene, encoding="utf-8")
-                saved.append(f"chats/personas/{opening_scene_path.name}")
-                print(f"✅ Saved opening scene: {opening_scene_path.name}")
-
-        thumb_name = next(
-            (name for name in files if Path(name).name == "thumb.md"), None
-        )
-        if thumb_name:
-            thumb_text = await _read_gist_file(session, files[thumb_name]) or ""
-            for index, image_url in enumerate(
-                re.findall(r'src="([^"]+)"', thumb_text)
-            ):
-                try:
-                    ext = os.path.splitext(urlparse(image_url).path)[1] or ".jpg"
-                    image_name = (
-                        f"{full_name}{ext}" if index == 0
-                        else f"{full_name}_{index}{ext}"
-                    )
-                    async with session.get(
-                        image_url,
-                        headers={"User-Agent": "Mozilla/5.0"},
-                        timeout=aiohttp.ClientTimeout(total=30),
-                    ) as resp:
-                        if resp.status >= 400:
-                            raise RuntimeError(f"HTTP {resp.status}")
-                        (CHAT_PERSONAS_DIR / image_name).write_bytes(
-                            await resp.read()
-                        )
-                    saved.append(f"chats/personas/{image_name}")
-                except Exception as exc:
-                    print(f"Failed to download persona image {image_url}: {exc}")
-
-        return {"name": full_name, "persona": persona_name, "files": saved}
+    """Install a persona gist - or a character gist - into chats/personas/."""
+    return await _install_from_store(gist_id, "persona")
 
 
 async def api_store_install(request: Request) -> Response:
-    """Install a role or persona from the community store."""
+    """Install a store item into chats/roles/ or chats/personas/.
+
+    ``kind`` is the install *target* ("role" or "persona"). Characters are
+    published once (GOCHATAPPCHARACTERTAG_*) but installable either way, so a
+    character gist is accepted by both targets; role and persona gists install
+    as themselves only.
+    """
     try:
         payload = await request.json()
     except Exception as exc:
@@ -1828,10 +2042,14 @@ def _uninstall_role(gist_id: str) -> list[str]:
 
     full_names = set()
     if CHAT_ROLES_DIR.exists():
+        # Both .md and .txt definitions count as installed names. Opening scene
+        # sidecars are not names: turning them into prefixes would make the
+        # cleanup below look for "<name>+opening_scene_*" files.
         for path in CHAT_ROLES_DIR.iterdir():
             if (
                 path.is_file()
-                and path.suffix == ".txt"
+                and path.suffix in (".txt", ".md")
+                and not path.stem.endswith("+opening_scene")
                 and _installed_gist_id(path.stem) == gist_id
             ):
                 full_names.add(path.stem)
@@ -1840,8 +2058,12 @@ def _uninstall_role(gist_id: str) -> list[str]:
             if not path.is_file():
                 continue
             stem = path.stem
+            # "<name>!<gist>" matches the definition and every plain image;
+            # "<name>!<gist>+..." / "<name>!<gist>_..." match the opening scene
+            # sidecar and any extra gallery image.
             if stem.endswith(f"!{gist_id}") or any(
-                stem.startswith(f"{name}_") for name in full_names
+                stem.startswith(f"{name}+") or stem.startswith(f"{name}_")
+                for name in full_names
             ):
                 _remove(path)
 
@@ -1877,10 +2099,13 @@ def _uninstall_persona(gist_id: str) -> list[str]:
 
     full_names = set()
     if CHAT_PERSONAS_DIR.exists():
+        # Personas installed as characters are stored as .md, so both suffixes
+        # count; opening scene sidecars are not names.
         for path in CHAT_PERSONAS_DIR.iterdir():
             if (
                 path.is_file()
-                and path.suffix == ".txt"
+                and path.suffix in (".txt", ".md")
+                and not path.stem.endswith("+opening_scene")
                 and _installed_gist_id(path.stem) == gist_id
             ):
                 full_names.add(path.stem)
@@ -1889,8 +2114,11 @@ def _uninstall_persona(gist_id: str) -> list[str]:
             if not path.is_file():
                 continue
             stem = path.stem
+            # Same cleanup rule as roles: the definition and its images end in
+            # "!<gist_id>", sidecars append "+..." or "_..." to that name.
             if stem.endswith(f"!{gist_id}") or any(
-                stem.startswith(f"{name}_") for name in full_names
+                stem.startswith(f"{name}+") or stem.startswith(f"{name}_")
+                for name in full_names
             ):
                 _remove(path)
 
@@ -2491,13 +2719,30 @@ async def api_ai_enhance(request: Request) -> Response:
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
 
+    log_character_gen_call = payload.get("log_context") == "character_gen"
+    if log_character_gen_call:
+        log_label = {
+            "summary": "summary",
+            "image_prompt": "image prompt",
+            "tags": "tags",
+            "field_enhancement": "field enhancement",
+        }.get(payload.get("log_label"), "completion")
+        print("\n--------------", flush=True)
+        print(
+            f"Character Generator LLM call | task={log_label} | provider={provider_name} | model={model}",
+            flush=True,
+        )
     try:
         text = await provider.chat(model, messages, {"temperature": 0.8})
     except Exception as exc:
+        if log_character_gen_call:
+            print(f"Character Generator LLM error: {exc}", flush=True)
         return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     text = str(text or "").strip()
     if not text:
+        if log_character_gen_call:
+            print("Character Generator LLM error: the model returned an empty reply.", flush=True)
         return web.json_response(
             {"ok": False, "error": "The model returned an empty reply."}, status=502
         )
@@ -2506,6 +2751,73 @@ async def api_ai_enhance(request: Request) -> Response:
         "text": text,
         "provider": provider_name,
         "model": model,
+    })
+
+
+async def api_llm_prompts(request: Request) -> Response:
+    """Return all LLM prompts for frontend tools (Persona Maker, Story Creator)."""
+    from .prompt_loader import (
+        get_persona_maker_persona_description,
+        get_persona_maker_persona_description_system,
+        get_persona_maker_persona_image_prompt,
+        get_persona_maker_persona_image_prompt_system,
+        get_persona_maker_persona_summary_50_words,
+        get_persona_maker_persona_summary_50_words_system,
+        get_persona_maker_persona_name,
+        get_persona_maker_persona_name_system,
+        get_story_creator_story_description,
+        get_story_creator_story_description_system,
+        get_story_creator_character_description,
+        get_story_creator_character_description_system,
+        get_story_creator_element_description,
+        get_story_creator_element_description_system,
+        get_story_creator_character_image_prompt,
+        get_story_creator_character_image_prompt_system,
+        get_story_creator_element_image_prompt,
+        get_story_creator_element_image_prompt_system,
+    )
+    
+    return web.json_response({
+        "persona_maker": {
+            "persona_description": {
+                "system": get_persona_maker_persona_description_system(),
+                "user": get_persona_maker_persona_description(),
+            },
+            "persona_image_prompt": {
+                "system": get_persona_maker_persona_image_prompt_system(),
+                "user": get_persona_maker_persona_image_prompt(),
+            },
+            "persona_summary_50_words": {
+                "system": get_persona_maker_persona_summary_50_words_system(),
+                "user": get_persona_maker_persona_summary_50_words(),
+            },
+            "persona_name": {
+                "system": get_persona_maker_persona_name_system(),
+                "user": get_persona_maker_persona_name(),
+            },
+        },
+        "story_creator": {
+            "story_description": {
+                "system": get_story_creator_story_description_system(),
+                "user": get_story_creator_story_description(),
+            },
+            "character_description": {
+                "system": get_story_creator_character_description_system(),
+                "user": get_story_creator_character_description(),
+            },
+            "element_description": {
+                "system": get_story_creator_element_description_system(),
+                "user": get_story_creator_element_description(),
+            },
+            "character_image_prompt": {
+                "system": get_story_creator_character_image_prompt_system(),
+                "user": get_story_creator_character_image_prompt(),
+            },
+            "element_image_prompt": {
+                "system": get_story_creator_element_image_prompt_system(),
+                "user": get_story_creator_element_image_prompt(),
+            },
+        },
     })
 
 
@@ -2527,6 +2839,11 @@ async def story_creator_page(request: Request) -> Response:
 async def persona_maker_page(request: Request) -> Response:
     """Serve the Persona Maker page."""
     return await _serve_page("persona_maker.html")
+
+
+async def character_gen_page(request: Request) -> Response:
+    """Serve the Character Generator page."""
+    return await _serve_page("character_gen.html")
 
 
 async def commands_page(request: Request) -> Response:
@@ -2555,7 +2872,7 @@ async def browser_static_page(request: Request) -> Response:
 
 def create_web_app() -> web.Application:
     """Create and configure the aiohttp web application."""
-    app = web.Application()
+    app = web.Application(client_max_size=MAX_IMAGE_UPLOAD_BYTES * 2)
 
     if WEB_DIR.exists():
         app.router.add_static("/static/", path=WEB_DIR, name="static")
@@ -2573,6 +2890,7 @@ def create_web_app() -> web.Application:
     app.router.add_get("/role", role_maker_page, name="role")
     app.router.add_get("/persona_maker", persona_maker_page, name="persona_maker")
     app.router.add_get("/persona", persona_maker_page, name="persona")
+    app.router.add_get("/character_gen", character_gen_page, name="character_gen")
     app.router.add_get("/story_creator", story_creator_page, name="story_creator")
     # The dashboard's Story Maker cards link to /story and /story2.
     app.router.add_get("/story", story_creator_page, name="story")
@@ -2595,12 +2913,16 @@ def create_web_app() -> web.Application:
     app.router.add_get("/api/templates", api_templates)
     app.router.add_get("/api/servers", api_servers)
     app.router.add_get("/api/server_models", api_server_models)
+    app.router.add_post("/api/character_gen_details", api_character_gen_details)
+    app.router.add_get("/api/character_gen_tags", api_character_gen_tags)
+    app.router.add_post("/api/character_gen_image", api_character_gen_image)
     app.router.add_post("/api/create_role_stream", api_create_role_stream)
     app.router.add_post("/api/imgbb/upload", api_imgbb_upload)
     app.router.add_post("/api/catbox/upload", api_catbox_upload)
     app.router.add_post("/api/roles/image_upload", api_role_image_upload)
     app.router.add_post("/api/github/gist", api_github_gist)
     app.router.add_post("/api/roles/save", api_roles_save)
+    app.router.add_post("/api/character_gen/save_local", api_character_gen_save_local)
 
     # SpicyChat Converter API
     app.router.add_get("/spicychat_converter", spicychat_converter_page, name="spicychat_converter")
@@ -2623,6 +2945,9 @@ def create_web_app() -> web.Application:
     app.router.add_post("/api/story/install", api_story_install)
     app.router.add_post("/api/story/imgbb", api_story_imgbb)
     app.router.add_post("/api/ai/enhance", api_ai_enhance)
+
+    # LLM Prompts API (for frontend tools)
+    app.router.add_get("/api/llm_prompts", api_llm_prompts)
 
     app.router.add_get("/api/config", api_config_get)
     app.router.add_post("/api/config", api_config_post)

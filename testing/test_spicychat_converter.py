@@ -347,6 +347,19 @@ class SpicyChatConverterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.role_name, "")
         self.assertEqual(result.completed_from, "")
 
+    async def test_opening_scene_keeps_the_scenario_through_the_summary_split(self):
+        llm = FakeLLM()
+        result = await SpicyChatConverter(llm).convert(EARLIER_SAMPLE)
+
+        # Save paths (system/web_server.py, system/handlers.py) keep only the
+        # text before "\n---\n" because that marker introduces an optional
+        # summary. A '---' divider between Greeting and Scenario would make
+        # them throw the Scenario away.
+        self.assertNotIn("\n---\n", result.opening_scene)
+        kept = result.opening_scene.split("\n---\n")[0]
+        self.assertIn("Hello, I am Alex.", kept)
+        self.assertIn("You meet Alex at a quiet cafe.", kept)
+
     async def test_role_description_prompt_carries_the_shared_rules(self):
         llm = FakeLLM()
         await SpicyChatConverter(llm).convert(EARLIER_SAMPLE)
@@ -947,6 +960,99 @@ class SpicyChatConverterTests(unittest.IsolatedAsyncioTestCase):
                 config for config in ws.providers_config
                 if config.get("name") != provider_name
             ]
+
+
+    async def test_api_can_enhance_the_opening_scene(self):
+        provider_name = "__spicychat_api_enhance_test__"
+        provider_url = "http://spicychat-api-enhance-test.local"
+        enhanced = (
+            "Rain taps the cafe window as you step inside. Alex looks up and "
+            "smiles. \"Hello, I am Alex,\" she says, waving you over."
+        )
+
+        class FakeProvider:
+            def __init__(self):
+                self.replies = [
+                    enhanced, ROLE_DESCRIPTION, SUMMARY, IMAGE_PROMPT_REPLY,
+                ]
+                self.calls = []
+
+            async def chat(self, model, messages, options):
+                self.calls.append((model, messages, options))
+                return self.replies.pop(0)
+
+        provider = FakeProvider()
+        ws.providers[provider_name] = provider
+        ws.providers_config.append({"name": provider_name, "url": provider_url})
+        try:
+            async with TestClient(TestServer(ws.create_web_app())) as client:
+                response = await client.post("/api/spicychat_convert", json={
+                    "spicychat_text": EARLIER_SAMPLE,
+                    "server_url": provider_url,
+                    "model": "fake-model",
+                    "enhance_opening_scene": True,
+                })
+                self.assertEqual(response.status, 200, await response.text())
+                data = await response.json()
+
+            self.assertEqual(data["opening_scene"], enhanced)
+            # Raw scene rewrite first, then role description, summary, image.
+            self.assertEqual(len(provider.calls), 4)
+        finally:
+            ws.providers.pop(provider_name, None)
+            ws.providers_config[:] = [
+                config for config in ws.providers_config
+                if config.get("name") != provider_name
+            ]
+
+
+class OpeningSceneEnhanceTests(unittest.IsolatedAsyncioTestCase):
+    """The opening scene is only rewritten when the caller opts in."""
+
+    async def test_enhancement_is_off_by_default(self):
+        llm = FakeLLM()
+        result = await SpicyChatConverter(llm).convert(EARLIER_SAMPLE)
+
+        # Raw Greeting + Scenario, exactly as the parser combined them.
+        self.assertIn("Hello, I am Alex.", result.opening_scene)
+        self.assertIn("You meet Alex at a quiet cafe.", result.opening_scene)
+        self.assertEqual(len(llm.messages), 3)
+
+    async def test_enhanced_scene_reaches_the_output_and_the_other_prompts(self):
+        enhanced = (
+            "Rain patters on the cafe windows as you step inside out of the cold. "
+            "Alex looks up from the back booth and waves you over. \"Hello, I am "
+            "Alex,\" she says, sliding a second cup across the table."
+        )
+        llm = FakeLLM(replies=[
+            enhanced, ROLE_DESCRIPTION, SUMMARY, IMAGE_PROMPT_REPLY,
+        ])
+
+        result = await SpicyChatConverter(llm).convert(
+            EARLIER_SAMPLE, enhance_opening_scene=True)
+
+        self.assertEqual(result.opening_scene, enhanced)
+        # One extra call: the scene rewrite runs before the three field prompts.
+        self.assertEqual(len(llm.messages), 4)
+        # The rewrite prompt carries the raw scene, and the later prompts are
+        # written from the enhanced scene rather than the rough paste.
+        enhance_call = "\n".join(m["content"] for m in llm.messages[0])
+        self.assertIn("Hello, I am Alex.", enhance_call)
+        self.assertIn("You meet Alex at a quiet cafe.", enhance_call)
+        later_calls = "\n".join(
+            m["content"] for call in llm.messages[1:] for m in call)
+        self.assertIn("Rain patters on the cafe windows", later_calls)
+
+    async def test_empty_enhancement_falls_back_to_the_raw_scene(self):
+        llm = FakeLLM(replies=[
+            "", ROLE_DESCRIPTION, SUMMARY, IMAGE_PROMPT_REPLY,
+        ])
+
+        result = await SpicyChatConverter(llm).convert(
+            EARLIER_SAMPLE, enhance_opening_scene=True)
+
+        self.assertIn("Hello, I am Alex.", result.opening_scene)
+        self.assertIn("You meet Alex at a quiet cafe.", result.opening_scene)
 
 
 if __name__ == "__main__":

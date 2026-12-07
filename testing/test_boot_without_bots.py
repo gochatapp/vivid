@@ -7,9 +7,12 @@ Runs the real run_all_bots() with an empty bot list on a spare port
 """
 
 import asyncio
+import io
 import os
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -19,6 +22,7 @@ os.environ["VIVID_WEB_PORT"] = "8099"
 import aiohttp
 
 from system import config as cfg
+import system.runner as runner
 from system.runner import run_all_bots, _configured_tokens
 from system.web_server import create_web_app
 
@@ -49,8 +53,11 @@ async def run():
 
     print("\nboot with zero bots (web server must still come up)")
     app = create_web_app()
-    task = asyncio.create_task(run_all_bots([], app))
-    await asyncio.sleep(1.5)
+    startup_output = io.StringIO()
+    with mock.patch.object(runner, "_get_lan_ip", return_value="192.168.0.200"), \
+            redirect_stdout(startup_output):
+        task = asyncio.create_task(run_all_bots([], app))
+        await asyncio.sleep(1.5)
 
     try:
         async with aiohttp.ClientSession() as session:
@@ -73,6 +80,10 @@ async def run():
             await asyncio.wait_for(task, timeout=10)
         except (asyncio.CancelledError, asyncio.TimeoutError):
             pass
+
+    check("startup prints LAN access URL",
+          f"http://192.168.0.200:{PORT}" in startup_output.getvalue(),
+          startup_output.getvalue())
 
     print(f"\n=== {PASS} passed, {FAIL} failed ===")
     return FAIL == 0

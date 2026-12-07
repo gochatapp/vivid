@@ -1,3 +1,5 @@
 All testing tools must go in the folder testing
 All tools must go in the folder tools
 You are developing in a Windows 11 environment 
+do not put any .py files in the root
+any python files for the application go in the system folder

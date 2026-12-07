@@ -3,6 +3,7 @@ LLM Provider abstraction layer.
 Extracted from vivid.py PROVIDER ABSTRACTION LAYER section.
 """
 
+import json
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, AsyncIterator
 
@@ -34,6 +35,23 @@ class LLMProvider(ABC):
         self.config = config
         self.description = config.get("description", name)
         self.show_on_provider_list = config.get("show_on_provider_list", True)
+
+    def _debug_llm_request(
+        self, model: str, messages: List[Dict[str, str]], options: Dict[str, Any]
+    ) -> None:
+        from .config import CONFIG
+
+        if CONFIG.get("DEBUG", False):
+            print(f"[LLM request] provider={self.name} model={model}")
+            print(f"messages: {json.dumps(messages, ensure_ascii=False, indent=2)}")
+            print(f"options: {json.dumps(options, ensure_ascii=False, indent=2, default=str)}")
+
+    def _debug_llm_response(self, model: str, response: str) -> None:
+        from .config import CONFIG
+
+        if CONFIG.get("DEBUG", False):
+            print(f"[LLM response] provider={self.name} model={model}")
+            print(response)
 
     @abstractmethod
     async def chat(self, model: str, messages: List[Dict[str, str]], options: Dict[str, Any]) -> str:
@@ -80,8 +98,11 @@ class OllamaProvider(LLMProvider):
             think = ollama_options.pop("think")
             if think:
                 ollama_options["think"] = True
+        self._debug_llm_request(model, messages, ollama_options)
         res = await self.client.chat(model=model, messages=messages, options=ollama_options)
-        return res.message.content
+        response = res.message.content
+        self._debug_llm_response(model, response)
+        return response
 
     async def list_models(self) -> List[str]:
         resp = await self.client.list()
@@ -142,12 +163,15 @@ class OpenAICompatibleProvider(LLMProvider):
         if options.get("think"):
             openai_options["reasoning_effort"] = "high"
 
+        self._debug_llm_request(model, messages, openai_options)
         response = await self.client.chat.completions.create(
             model=model,
             messages=messages,
             **openai_options
         )
-        return response.choices[0].message.content or ""
+        text = response.choices[0].message.content or ""
+        self._debug_llm_response(model, text)
+        return text
 
     async def list_models(self) -> List[str]:
         try:
@@ -266,12 +290,16 @@ class GeminiProvider(LLMProvider):
         if generate is None:
             generate = getattr(async_models, "generate_content_async")
 
+        resolved_model = self._resolve_model(model)
+        self._debug_llm_request(resolved_model, messages, options)
         response = await generate(
-            model=self._resolve_model(model),
+            model=resolved_model,
             contents=contents,
             config=config
         )
-        return response.text or ""
+        text = response.text or ""
+        self._debug_llm_response(resolved_model, text)
+        return text
 
     async def list_models(self) -> List[str]:
         try:

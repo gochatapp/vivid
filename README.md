@@ -147,12 +147,12 @@ or you can run these wrapper commands that start venv automatically (easier to d
 
 #### Windows
 ```powershell dos
-vwin.bat
+zerver.bat
 ```
 
 For linux / macOS make sure you make `run_vivid.sh` executable by typing:
 ```bash
-chmod +x vlin.sh
+chmod +x zerver.sh
 ```
 this only has to be done once. If you do not do this you probably get the error
 `-bash: ./run_vivid.sh: Permission denied`
@@ -161,7 +161,7 @@ or something similar
 
 #### Linux / macOS
 ```bash
-./vlin.sh
+./zerver.sh
 ```
 ---
 
@@ -280,8 +280,8 @@ VividChat/
 ├── requirements.txt
 ├── config.yaml
 ├── config.yaml.sample
-├── vlin.sh            ← Linux/macOS launcher
-├── vwin.bat           ← Windows launcher
+├── zerver.sh           ← Linux/macOS launcher
+├── zerver.bat          ← Windows launcher
 ├── chats_stories/     ← roles, stories, context, sessions
 ├── settings/          ← bot assignments, config
 └── README.md

@@ -8,8 +8,7 @@ Covers:
   * ``install_command`` routes a persona gist to ``_install_persona_from_gist``
     and writes ``<name>!<gist_id>.txt`` plus ``<name>!<gist_id>.png`` (image
     taken from thumb.md) into ``CHAT_PERSONAS_DIR`` - never chats/roles/
-  * ``opening_scene.md`` becomes ``<name>!<gist_id>+opening_scene.md`` with the
-    ``---`` summary trimmed
+  * opening scenes are not installed with personas
   * persona names are sanitised exactly like web_server._sanitize_role_name
   * an empty persona file fails with a clear message
   * the chat installer and browser.html's ``_install_persona_from_store`` write
@@ -194,6 +193,53 @@ async def run():
             == (None, "GOCHATAPPSTORYTAG_Story.md", None),
         )
 
+        print("\n.install: character target is required")
+        character_files = {
+            f"{handlers.CHARACTER_TAG_PREFIX}Mira.md": {
+                "filename": f"{handlers.CHARACTER_TAG_PREFIX}Mira.md",
+                "raw_url": "https://example.com/character.md",
+            }
+        }
+        character_api = {"files": character_files}
+        update = StubUpdate(handlers.get_telegram_user_id())
+        with mock.patch.object(
+            handlers.urllib.request,
+            "urlopen",
+            return_value=io.BytesIO(json.dumps(character_api).encode("utf-8")),
+        ):
+            await handlers.install_command(update, StubContext([GIST_ID]))
+        status_text = update.message.status.text if update.message.status else ""
+        check("unqualified character install reports target usage",
+              f".install role {GIST_ID}" in status_text
+              and f".install persona {GIST_ID}" in status_text,
+              status_text)
+
+        print("\n.install: explicit character targets")
+        for target in ("role", "persona"):
+            calls = []
+
+            async def fake_store_install(gist_id):
+                calls.append(gist_id)
+                return {
+                    "item_type": "character",
+                    "name": f"Mira!{gist_id}",
+                }
+
+            update = StubUpdate(handlers.get_telegram_user_id())
+            with mock.patch.object(
+                web_server,
+                f"_install_{target}_from_store",
+                fake_store_install,
+            ):
+                await handlers.install_command(
+                    update, StubContext([target, GIST_ID])
+                )
+            status_text = update.message.status.text if update.message.status else ""
+            check(f".install {target} routes character gist",
+                  calls == [GIST_ID]
+                  and f"installed as {target}" in status_text,
+                  f"calls={calls}, status={status_text}")
+
         print("\n_sanitize_persona_name")
         check("spaces become underscores",
               handlers._sanitize_persona_name("Mikey T") == "Mikey_T")
@@ -239,7 +285,7 @@ async def run():
               status_text)
         check("status points at `.persona`", "`.persona`" in status_text, status_text)
 
-        print("\n.install: persona with opening scene")
+        print("\n.install: persona ignores opening scene")
         scene_root = make_gist_dir(
             tmp_dir / "gist_scene",
             {"opening_scene.md": "The gym is empty.\n\n---\n\nA short summary."},
@@ -250,11 +296,8 @@ async def run():
                 GIST_ID, scene_root, scene_root / TAG_FILE, StubStatusMessage(),
             )
         sidecar = scene_dir / f"{PERSONA_NAME}!{GIST_ID}+opening_scene.md"
-        check("writes +opening_scene.md", sidecar.exists(),
+        check("does not write +opening_scene.md", not sidecar.exists(),
               str([p.name for p in scene_dir.iterdir()]))
-        check("summary after --- trimmed",
-              sidecar.exists()
-              and sidecar.read_text(encoding="utf-8") == "The gym is empty.")
 
         print("\n.install: extensionless thumb falls back to .jpg")
         jpg_root = make_gist_dir(tmp_dir / "gist_jpg")
@@ -328,11 +371,9 @@ async def run():
                   encoding="utf-8")
               == (chat_dir / f"{PERSONA_NAME}!{GIST_ID}.txt").read_text(
                   encoding="utf-8"))
-        check("same opening scene bytes as browser.html",
-              (browser_dir / f"{PERSONA_NAME}!{GIST_ID}+opening_scene.md")
-              .read_text(encoding="utf-8")
-              == (chat_dir / f"{PERSONA_NAME}!{GIST_ID}+opening_scene.md")
-              .read_text(encoding="utf-8"))
+        check("browser and chat persona installs omit opening scene",
+              not (browser_dir / f"{PERSONA_NAME}!{GIST_ID}+opening_scene.md").exists()
+              and not (chat_dir / f"{PERSONA_NAME}!{GIST_ID}+opening_scene.md").exists())
         check("browser install also ignores the summary",
               not (browser_dir / f"{PERSONA_NAME}_summary!{GIST_ID}.txt").exists())
 

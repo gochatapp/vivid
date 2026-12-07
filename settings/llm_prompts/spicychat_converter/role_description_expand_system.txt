@@ -1,0 +1,1 @@
+You expand roleplay character sheets to at least 400 words. Output only the role description.

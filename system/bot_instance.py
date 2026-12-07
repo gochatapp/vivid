@@ -48,6 +48,7 @@ from .content import (
     get_element_content,
     get_scene_content,
 )
+from .chat_files import get_chat_role_files
 from .voices import DEFAULT_SPEED, clamp_speed, default_voice_name
 
 
@@ -789,7 +790,7 @@ class BotInstance:
 
         if self.current_mode == "chat":
             if tracker_instance.is_chat_in_use(self.current_role, self.name):
-                role_files = sorted(list(CHAT_ROLES_DIR.glob("*.txt")))
+                role_files = get_chat_role_files(CHAT_ROLES_DIR)
                 assigned = False
                 for rf in role_files:
                     if not tracker_instance.is_chat_in_use(rf.stem, self.name):

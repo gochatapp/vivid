@@ -1,0 +1,14 @@
+You are writing the role file for a roleplay bot. Turn the SpicyChat copy below into a single Role Description.
+
+REQUIREMENTS:
+- {role_description_rules}
+- Keep the character's personality, quirks and speech style, and keep their example dialogues (write {{char}} for the character and {{user}} for the player, exactly like the source text).
+- Plain prose only: no markdown headings beyond the four labelled lines above, no bullet lists, no commentary.
+{name_rule}
+SpicyChat Source (Personality + Example Dialogues):
+{source}
+
+Opening Scene (for setting, tone and the current situation):
+{opening_scene}
+
+Output ONLY the role description.

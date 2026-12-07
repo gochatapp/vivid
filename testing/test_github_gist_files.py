@@ -23,7 +23,10 @@ class FakeResponse:
         return None
 
     async def json(self):
-        return {"html_url": "https://gist.github.com/test"}
+        return {
+            "html_url": "https://gist.github.com/test",
+            "id": "0123456789abcdef0123456789abcdef",
+        }
 
 
 class FakeSession:
@@ -60,6 +63,7 @@ async def run():
 
     assert response.status == 200, result
     assert result["html_url"] == "https://gist.github.com/test"
+    assert result["id"] == "0123456789abcdef0123456789abcdef"
     assert fake_session.payload["files"] == {
         "GOCHATAPPROLETAG_Test.txt": {"content": "role body"},
         "image_prompt.md": {"content": "portrait prompt"},

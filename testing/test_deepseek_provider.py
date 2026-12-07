@@ -10,13 +10,18 @@ Run:  python testing/test_deepseek_provider.py
 """
 
 import asyncio
+from contextlib import redirect_stdout
+import io
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 # Make the project root importable when run directly.
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import system.config as config_module
+from system.providers import OpenAICompatibleProvider
 from system.web_server import (
     _EDITOR_TYPES,
     _editor_to_provider,
@@ -93,9 +98,61 @@ async def check_setup_page():
         check("DeepSeek default model in setup.js", DEEPSEEK_MODEL in js)
 
 
+async def check_debug_logging():
+    print("\nOpenAI-compatible provider debug logging")
+    had_debug = "DEBUG" in config_module.CONFIG
+    original_debug = config_module.CONFIG.get("DEBUG")
+    calls = []
+
+    async def create_completion(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="pong"))]
+        )
+
+    provider = OpenAICompatibleProvider("lenovo-test", {"url": "http://localhost/v1"})
+    provider.client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=SimpleNamespace(create=create_completion)
+        )
+    )
+    messages = [{"role": "user", "content": "ping"}]
+    try:
+        config_module.CONFIG["DEBUG"] = False
+        output = io.StringIO()
+        with redirect_stdout(output):
+            await provider.chat("Qwen2.5-3B-Instruct-IQ4_XS", messages, {})
+        check("debug off suppresses LLM logs", output.getvalue() == "", output.getvalue())
+
+        config_module.CONFIG["DEBUG"] = True
+        output = io.StringIO()
+        with redirect_stdout(output):
+            response = await provider.chat("Qwen2.5-3B-Instruct-IQ4_XS", messages, {})
+        logged = output.getvalue()
+        check(
+            "debug on logs provider, model, and prompt",
+            "provider=lenovo-test" in logged
+            and "Qwen2.5-3B-Instruct-IQ4_XS" in logged
+            and "ping" in logged,
+            logged,
+        )
+        check(
+            "debug on logs returned response",
+            response == "pong" and "[LLM response]" in logged and "pong" in logged,
+            logged,
+        )
+        check("provider receives one request per call", len(calls) == 2, len(calls))
+    finally:
+        if had_debug:
+            config_module.CONFIG["DEBUG"] = original_debug
+        else:
+            config_module.CONFIG.pop("DEBUG", None)
+
+
 async def run():
     check_editor_mapping()
     await check_setup_page()
+    await check_debug_logging()
     print(f"\n=== {PASS} passed, {FAIL} failed ===")
     return FAIL == 0
 

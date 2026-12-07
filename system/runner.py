@@ -6,6 +6,7 @@ This replaces the main() function in vivid.py.
 import os
 import sys
 import asyncio
+import socket
 from typing import Dict, List, Optional, Tuple
 
 from .config import (
@@ -18,10 +19,34 @@ from .tracker import BotUsageTracker, tracker
 from .bot_instance import BotInstance, BOT_INSTANCES, BOT_INSTANCES_BY_ID, BOT_INSTANCES_BY_TOKEN
 from .handlers import setup_handlers
 from .web_server import create_web_app
+from .chat_files import get_chat_role_files
 from telegram.ext import Application
 
 WEB_PORT = int(os.environ.get("VIVID_WEB_PORT", "3030"))
 SETUP_URL = f"http://localhost:{WEB_PORT}/setup"
+
+
+def _get_lan_ip() -> str:
+    """Return the IPv4 address used for outbound traffic, or loopback as fallback."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            address = sock.getsockname()[0]
+            if address and not address.startswith("127."):
+                return address
+    except OSError:
+        pass
+
+    try:
+        addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+    except OSError:
+        addresses = []
+    for address in addresses:
+        ip = address[4][0]
+        if ip and not ip.startswith("127."):
+            return ip
+    return "127.0.0.1"
+
 
 # The one tracker every module shares. ``bot_instance.py`` and ``handlers.py``
 # import this same object from ``.tracker``, so loading it here (once) is what
@@ -48,12 +73,8 @@ def _configured_tokens() -> Dict[str, str]:
 
 
 def _known_roles() -> set:
-    """Role names on disk, excluding the ``+opening_scene.txt`` sidecars."""
-    return {
-        path.stem
-        for path in CHAT_ROLES_DIR.glob("*.txt")
-        if not path.name.endswith("+opening_scene.txt")
-    }
+    """Role names on disk, excluding opening-scene sidecars."""
+    return {path.stem for path in get_chat_role_files(CHAT_ROLES_DIR)}
 
 
 def _known_stories() -> set:
@@ -239,6 +260,7 @@ async def run_all_bots(bot_instances: List[BotInstance], web_app=None):
             )
             return
         print(f"🌐 Web server started on http://0.0.0.0:{WEB_PORT}")
+        print(f"   LAN access: http://{_get_lan_ip()}:{WEB_PORT}")
         print(f"🛠️  Setup / config editor: {SETUP_URL}")
 
     for bot in bot_instances:

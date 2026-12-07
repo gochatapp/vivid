@@ -1,0 +1,1 @@
+Write a rich description for a story element (location, item, faction, or concept). Include sensory details, history, significance to the story, and how characters interact with it. Make it feel real and integrated into the world. Return only the element description.

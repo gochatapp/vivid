@@ -1,0 +1,257 @@
+"""Focused tests for Character Generator detail generation.
+
+Run: python testing/test_character_gen.py
+"""
+
+import asyncio
+from contextlib import redirect_stdout
+from io import StringIO
+import sys
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+import system.web_server as ws  # noqa: E402
+from system.character_generator import CHARACTER_DETAILS_SCHEMA  # noqa: E402
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+
+
+class FakeProvider:
+    def __init__(self):
+        self.response = (
+            '{"firstName":"Nia","age":29,"gender":["Female","Unknown"],'
+            '"eyeColor":"Violet","heightUnit":"metric","heightCm":171,'
+            '"temperament":["Sarcastic & teasing","Warm & empathetic",'
+            '"Cold & analytical","Shy & reserved"],'
+            '"relationshipPace":"Fast"}'
+        )
+        self.calls = []
+        self.error = None
+
+    async def chat(self, model, messages, options):
+        self.calls.append((model, messages, options))
+        if self.error:
+            raise self.error
+        return self.response
+
+
+async def run():
+    provider = FakeProvider()
+    server_config = {
+        "name": "character-test",
+        "url": "https://llm.example/v1",
+        "model": "test-model",
+        "show_on_provider_list": True,
+    }
+
+    with mock.patch.object(ws, "providers", {"character-test": provider}), \
+         mock.patch.object(ws, "providers_config", [server_config]):
+        async with TestClient(TestServer(ws.create_web_app())) as client:
+            page = await client.get("/character_gen")
+            page_body = await page.text()
+            assert page.status == 200
+            assert 'id="generateCharacterDetailsBtn"' in page_body
+            assert 'id="generateCharacterBtn"' in page_body
+            assert 'id="clearAllCharacterFields"' in page_body
+            assert 'id="clearAllCharacterFieldsFromDescription"' in page_body
+            assert page_body.count("addEventListener(\"click\", clearAllCharacterFields)") == 2
+            assert page_body.index('id="identityHeading"') < page_body.index('id="clearAllCharacterFields"')
+            assert page_body.index('id="clearAllCharacterFields"') < page_body.index('id="firstName"')
+            assert 'id="llmConfigurationSection"' in page_body
+            assert 'querySelectorAll("main input, main select, main textarea")' in page_body
+            assert "if (llmConfiguration.contains(field)) return" in page_body
+            assert "clearCharacterImage()" in page_body
+            assert 'id="generateCharacterDocumentBtn"' not in page_body
+            assert 'id="characterSummary" rows="2"' in page_body
+            assert 'id="copyPerchancePromptButton"' in page_body
+            assert 'id="regenImagePromptButton"' in page_body
+            assert "Regen Image Prompt" in page_body
+            assert "async function regenerateImagePrompt()" in page_body
+            assert 'regenImagePromptButton.addEventListener("click", regenerateImagePrompt)' in page_body
+            assert "Create a new, meaningfully different prompt" in page_body
+            assert "navigator.clipboard.writeText(prompt)" in page_body
+            assert "copyTextWithFallback(prompt)" in page_body
+            assert 'id="imagePromptCopyStatus"' in page_body
+            assert "Character Summary (50 words max)" in page_body
+            assert 'id="statusOkay"' in page_body
+            assert 'class="w-full max-w-2xl rounded-2xl border border-slate-700 bg-[#161f2e] p-5 shadow-2xl"' in page_body
+            assert 'statusOkayButton.addEventListener("click", hideStatus)' in page_body
+            assert "summaryWordLimitExceeded = true" in page_body
+            assert "do not cut off mid-sentence" in page_body
+            assert "summary.split(/\\s+/).filter(Boolean).length" in page_body
+            assert ".slice(0, 50).join(\" \")" not in page_body
+            assert "function buildCharacterDescription(fields)" in page_body
+            assert "Species / Nationality / Ethnicity" in page_body
+            assert 'id="species" type="text" placeholder="Romulan, Japanese, Canadian, American, Spanish..."' in page_body
+            assert 'id="species" type="text" value="Human"' not in page_body
+            assert "standing, viewed from the waist up" in page_body
+            assert "quality terms such as 4K" in page_body
+            assert page_body.count('log_context: "character_gen"') == 2
+            assert "/api/character_gen_details" in page_body
+            assert "exactly 10 distinct" in page_body
+            assert "Do not use personality traits, physical traits, city names, occupations" in page_body
+            assert 'log_label: logLabel' in page_body
+            assert '"summary"' in page_body
+            assert '"image_prompt"' in page_body
+            assert '"tags"' in page_body
+            assert "Return only the summary as plain text, with no JSON" in page_body
+            assert "Return only the image prompt as plain text, with no JSON" in page_body
+            assert "Return only a JSON object with a tags array of exactly 10 distinct allowed strings." in page_body
+            assert "parseGeneratedCharacterTags(tagResponse, allowedTags)" in page_body
+            assert "/api/character_gen_tags" in page_body
+            assert "allowed tag list" in page_body
+            assert page_body.count('data-enhance-field="') == 3
+            assert all(
+                f'data-enhance-field="{field}"' in page_body
+                for field in ("secret", "currentGoal", "openingScene")
+            )
+            assert 'id="resetOpeningSceneBtn"' in page_body
+            assert 'id="undoOpeningSceneBtn"' in page_body
+            assert 'id="openingSceneCharacterReference" class="text-amber-300">{{char}}</code>' in page_body
+            assert "function updateOpeningSceneCharacterReference()" in page_body
+            assert "openingSceneCharacterReference.textContent = firstName || \"{{char}}\"" in page_body
+            assert '["firstName", "age", "gender", "species"]' in page_body
+            assert "function openingSceneCharacterContext()" in page_body
+            opening_prompt_start = page_body.index("const systemPrompt = isOpeningScene")
+            opening_prompt_end = page_body.index(
+                'const response = await fetch("/api/ai/enhance"',
+                opening_prompt_start,
+            )
+            opening_prompt = page_body[opening_prompt_start:opening_prompt_end]
+            assert "Polish CURRENT SCENE only." in opening_prompt
+            opening_request_start = opening_prompt.index("const requestPrompt = isOpeningScene")
+            opening_request_end = opening_prompt.index(
+                ": JSON.stringify({",
+                opening_request_start,
+            )
+            opening_request = opening_prompt[opening_request_start:opening_request_end]
+            assert "currentText: field.value" in opening_request
+            assert "character: openingSceneCharacterContext()" in opening_request
+            assert "characterFields: currentCharacterFields()" not in opening_request
+            assert 'id="greeting"' not in page_body
+            assert "Chat Mode Greeting / Opening Scene" not in page_body
+            assert page_body.index("5. Opening Scene") < page_body.index("6. Image")
+            assert 'title="AI enhancement will be connected later"' not in page_body
+            for label in (
+                "Generate last name with AI",
+                "Generate nickname or alias with AI",
+                "Generate species or race with AI",
+                "Generate era with AI",
+                "Generate hair color with AI",
+            ):
+                assert label not in page_body
+
+            tags_response = await client.get("/api/character_gen_tags")
+            tags_data = await tags_response.json()
+            assert tags_response.status == 200
+            assert "SFW" in tags_data["tags"]
+            assert "Female Lead" in tags_data["tags"]
+            assert len(tags_data["tags"]) == len(set(tag.casefold() for tag in tags_data["tags"]))
+
+            response = await client.post("/api/character_gen_details", json={
+                "server": server_config["url"],
+                "model": "test-model",
+                "description": "A kind city watch captain.",
+                "fields": {"firstName": "ExistingName"},
+            })
+            data = await response.json()
+            assert response.status == 200, data
+            fields = data["fields"]
+            assert set(fields) == set(CHARACTER_DETAILS_SCHEMA)
+            assert fields["firstName"] == "Nia"
+            assert fields["lastName"] == ""
+            assert fields["species"] == ""
+            assert fields["age"] == 29
+            assert fields["gender"] == ["Female"]
+            assert fields["eyeColor"] == ""
+            assert fields["heightCm"] == 171
+            assert fields["temperament"] == [
+                "Sarcastic & teasing",
+                "Warm & empathetic",
+                "Cold & analytical",
+            ]
+            assert fields["relationshipPace"] == ""
+
+            _, messages, options = provider.calls[-1]
+            assert messages[0]["role"] == "system"
+            assert "Fiercely loyal" in messages[0]["content"]
+            assert "do not use the generic value 'Human'" in messages[0]["content"]
+            assert "Japanese, Canadian, American, or Spanish" in messages[0]["content"]
+            assert '"startingIdea": "A kind city watch captain."' in messages[1]["content"]
+            assert '"firstName": "ExistingName"' in messages[1]["content"]
+            assert options["temperature"] == 0.3
+
+            original_response = provider.response
+            provider.response = f"```json\n{original_response}\n```"
+            fenced_response = await client.post("/api/character_gen_details", json={
+                "server": server_config["url"],
+                "model": "test-model",
+                "description": "A kind city watch captain.",
+                "fields": {},
+            })
+            fenced_data = await fenced_response.json()
+            assert fenced_response.status == 200, fenced_data
+            assert fenced_data["fields"]["firstName"] == "Nia"
+            provider.response = original_response
+
+            invalid_server = await client.post("/api/character_gen_details", json={
+                "server": "https://unknown.example",
+                "model": "test-model",
+            })
+            invalid_data = await invalid_server.json()
+            assert invalid_server.status == 400
+            assert "not configured" in invalid_data["error"]
+            assert len(provider.calls) == 2
+
+            malformed_request = await client.post(
+                "/api/character_gen_details",
+                data="{",
+                headers={"Content-Type": "application/json"},
+            )
+            malformed_data = await malformed_request.json()
+            assert malformed_request.status == 400
+            assert "valid JSON" in malformed_data["error"]
+
+            provider.response = "not valid JSON"
+            invalid_response = await client.post("/api/character_gen_details", json={
+                "server": server_config["url"],
+                "model": "test-model",
+            })
+            invalid_data = await invalid_response.json()
+            assert invalid_response.status == 502
+            assert "invalid JSON" in invalid_data["error"]
+
+            provider.error = RuntimeError("test provider failure")
+            log_output = StringIO()
+            with redirect_stdout(log_output):
+                failed_details = await client.post("/api/character_gen_details", json={
+                    "server": server_config["url"],
+                    "model": "test-model",
+                })
+            assert failed_details.status == 502
+            assert "--------------" in log_output.getvalue()
+            assert "test provider failure" in log_output.getvalue()
+
+            log_output = StringIO()
+            with redirect_stdout(log_output):
+                failed_enhance = await client.post("/api/ai/enhance", json={
+                    "provider": server_config["name"],
+                    "model": "test-model",
+                    "log_context": "character_gen",
+                    "log_label": "tags",
+                    "prompt": "test prompt",
+                })
+            assert failed_enhance.status == 502
+            assert "--------------" in log_output.getvalue()
+            assert "task=tags" in log_output.getvalue()
+            assert "test provider failure" in log_output.getvalue()
+            provider.error = None
+
+    print("Character Generator tests passed.")
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

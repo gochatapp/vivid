@@ -1,10 +1,15 @@
-let DATA = { roles: [], stories: [], personas: [] };
+let DATA = { roles: [], stories: [], personas: [], characters: [] };
 let mode = "roles";
 let activeContrib = "all";
 let activeTags = [];
 const PAGE_SIZE = 20; // 5 rows x 4 cols
 let currentPage = 1;
+// Installed items are keyed by install target ("role:<gist>" / "persona:<gist>")
+// because one character gist can be installed as a role and as a persona at the
+// same time, so a plain gist-id set could not tell the two apart.
 let installedSet = new Set();
+function installedKey(kind, gistId) { return `${kind}:${String(gistId || "")}`; }
+function isInstalledAs(kind, gistId) { return installedSet.has(installedKey(kind, gistId)); }
 const staticBrowser = new URLSearchParams(window.location.search).get("static") === "1";
 const storeGistId = "4f4cde4c3ff29da02a89a613e039f900";
 // Current store file name first, then the legacy name the gist was published
@@ -63,9 +68,11 @@ const TYPE_MAP = {
   'role': 'roles',
   'story': 'stories',
   'persona': 'personas',
+  'character': 'characters',
   'roles': 'roles',
   'stories': 'stories',
-  'personas': 'personas'
+  'personas': 'personas',
+  'characters': 'characters'
 };
 
 function getUrlParams() {
@@ -116,13 +123,16 @@ function applyUrlParams(params) {
     searchQuery = params.search;
     searchInput.value = params.search;
   }
+  
+  // Static browser flag is handled separately (const)
+  // staticBrowser = params.static;
 }
 
 function buildUrlParams() {
   const params = new URLSearchParams();
   
   // Type - only add if not default (roles)
-  const reverseTypeMap = { roles: 'role', stories: 'story', personas: 'persona' };
+  const reverseTypeMap = { roles: 'role', stories: 'story', personas: 'persona', characters: 'character' };
   if (mode !== 'roles') {
     params.set(URL_PARAMS.TYPE, reverseTypeMap[mode]);
   }
@@ -200,6 +210,7 @@ const tpl = document.getElementById("cardTpl");
 const tabRoles = document.getElementById("tabRoles");
 const tabStories = document.getElementById("tabStories");
 const tabPersonas = document.getElementById("tabPersonas");
+const tabCharacters = document.getElementById("tabCharacters");
 const contribList = document.getElementById("contribList");
 const tagOptions = document.getElementById("tagOptions");
 const tagActive = document.getElementById("tagActive");
@@ -287,7 +298,14 @@ async function refreshInstalled() {
     const res = await fetch("/api/installed", { cache: "no-store" });
     if (res.ok) {
       const json = await res.json();
-      installedSet = new Set((json.installed || []).map(x => String(x.gist_id || "")).filter(Boolean));
+      // /api/installed reports the target kind of every installed file, so the
+      // same gist can show up twice (once as a role, once as a persona).
+      installedSet = new Set(
+        (json.installed || [])
+          .filter(x => x.kind === "role" || x.kind === "persona")
+          .map(x => installedKey(x.kind, x.gist_id))
+          .filter(k => !k.endsWith(":"))
+      );
     }
   } catch (_) {
     // ignore – keep existing set
@@ -295,7 +313,8 @@ async function refreshInstalled() {
 }
 
 // "Installed only" filters Roles down to what is present in chats/roles.
-// It has no meaning for Stories or Personas, so the option is hidden while browsing those.
+// It has no meaning for Stories, Personas or Characters, so the option is
+// hidden while browsing those.
 function syncSortOptions() {
   if (!sortSel) return;
   const opt = [...sortSel.options].find(o => o.value === "installed");
@@ -319,7 +338,7 @@ async function installRole(gistId) {
     if (res.ok) {
       const result = await res.json();
       if (!result.ok) throw new Error("The server did not confirm the role installation.");
-      installedSet.add(String(gistId));
+      installedSet.add(installedKey("role", gistId));
       if (sortOrder === "installed") render();
       return { ok: true };
     }
@@ -340,7 +359,7 @@ async function installPersona(gistId) {
     if (res.ok) {
       const result = await res.json();
       if (!result.ok) throw new Error("The server did not confirm the persona installation.");
-      installedSet.add(String(gistId));
+      installedSet.add(installedKey("persona", gistId));
       if (sortOrder === "installed") render();
       return { ok: true };
     }
@@ -359,7 +378,7 @@ async function uninstallRole(gistId) {
       body: JSON.stringify({ kind: "role", gist_id: gistId })
     });
     if (res.ok) {
-      installedSet.delete(gistId);
+      installedSet.delete(installedKey("role", gistId));
       if (sortOrder === "installed") render();
       return true;
     }
@@ -380,7 +399,7 @@ async function uninstallPersona(gistId) {
       body: JSON.stringify({ kind: "persona", gist_id: gistId })
     });
     if (res.ok) {
-      installedSet.delete(gistId);
+      installedSet.delete(installedKey("persona", gistId));
       if (sortOrder === "installed") render();
       return true;
     }
@@ -396,6 +415,7 @@ async function uninstallPersona(gistId) {
 tabRoles.onclick = () => setMode("roles");
 tabStories.onclick = () => setMode("stories");
 tabPersonas.onclick = () => setMode("personas");
+tabCharacters.onclick = () => setMode("characters");
 
 function prettyTitle(s) {
   s = String(s || "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
@@ -543,67 +563,102 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
   link.href = url || (staticBrowser ? "#" : "/browse");
   link.target = "_blank";
 
-  // Install / Uninstall buttons for roles and personas
-  if ((kind === "roles" || kind === "personas") && !staticBrowser) {
-    const installBtn = el.querySelector(".installBtn");
-    const uninstallBtn = el.querySelector(".uninstallBtn");
-    const installStatus = el.querySelector(".installStatus");
+  // Install / Uninstall buttons. Roles and personas have a single install
+  // target; a character is published once but can be installed as either, so
+  // its card wires both button pairs and hides the one already installed.
+  const installTargets = kind === "characters" ? ["role", "persona"]
+    : kind === "personas" ? ["persona"]
+    : kind === "roles" ? ["role"]
+    : [];
+  if (installTargets.length && !staticBrowser) {
     const installId = String(id || "");
-    const isInstalled = installedSet.has(installId);
-    const isPersona = kind === "personas";
-    const itemType = isPersona ? "persona" : "role";
-    if (isInstalled) {
-      installBtn.hidden = true;
-      uninstallBtn.hidden = false;
-      installStatus.textContent = "Installed";
-      installStatus.classList.remove("error");
-      installStatus.hidden = false;
-    } else {
-      installBtn.hidden = false;
-      uninstallBtn.hidden = true;
-      installStatus.hidden = true;
-    }
-    installBtn.onclick = async () => {
-      installBtn.disabled = true;
-      installBtn.textContent = "Installing...";
-      installStatus.textContent = `Installing ${itemType} and image...`;
-      installStatus.classList.remove("error");
-      installStatus.hidden = false;
-      const result = isPersona ? await installPersona(installId) : await installRole(installId);
-      if (result.ok) {
-        installBtn.hidden = true;
-        uninstallBtn.hidden = false;
-        installStatus.textContent = "Installed";
-      } else {
-        installBtn.disabled = false;
-        installBtn.textContent = "Install";
-        installStatus.textContent = "Install failed: " + result.error;
-        installStatus.classList.add("error");
-        alert("Install failed: " + result.error);
+    const status = el.querySelector(".installStatus");
+    const buttons = {
+      role: {
+        install: el.querySelector(".installBtnRole"),
+        uninstall: el.querySelector(".uninstallBtnRole"),
+        installLabel: "Install as Role"
+      },
+      persona: {
+        install: el.querySelector(".installBtnPersona"),
+        uninstall: el.querySelector(".uninstallBtnPersona"),
+        installLabel: "Install as Persona"
       }
     };
-    uninstallBtn.onclick = async () => {
-      const msg = `Uninstall "${pretty}"?\n\n` +
-        `This will delete all of your chats and history with this ${itemType}. ` +
-        "This cannot be undone.";
-      if (!window.confirm(msg)) return;
-      uninstallBtn.disabled = true;
-      const ok = isPersona ? await uninstallPersona(id) : await uninstallRole(id);
-      if (ok) {
-        uninstallBtn.hidden = true;
-        installBtn.hidden = false;
-        installBtn.disabled = false;
-        installBtn.textContent = "Install";
-        installStatus.hidden = true;
-      } else {
-        uninstallBtn.disabled = false;
+    const targetLabel = (t) => (t === "persona" ? "Persona" : "Role");
+    // Both targets share one status line, so it always reports the whole card
+    // instead of only the button that was just clicked.
+    const syncCard = () => {
+      const installedTargets = installTargets.filter(t => isInstalledAs(t, installId));
+      // Reset both pairs first: a single-target card must not leave the other
+      // pair's buttons visible.
+      ["role", "persona"].forEach(t => {
+        const b = buttons[t];
+        if (!b.install || !b.uninstall) return;
+        b.install.hidden = true;
+        b.uninstall.hidden = true;
+        b.install.disabled = false;
+        b.install.textContent = b.installLabel;
+        b.uninstall.disabled = false;
+      });
+      installTargets.forEach(t => {
+        const b = buttons[t];
+        if (!b.install || !b.uninstall) return;
+        const installed = installedTargets.includes(t);
+        b.install.hidden = installed;
+        b.uninstall.hidden = !installed;
+      });
+      if (!installedTargets.length) {
+        status.hidden = true;
+        return;
       }
+      status.hidden = false;
+      status.classList.remove("error");
+      // A single-target card keeps the plain "Installed" label; characters say
+      // which target(s) they went into.
+      status.textContent = installTargets.length === 1 ? "Installed"
+        : installedTargets.length > 1 ? "Installed as Role & Persona"
+        : `Installed as ${targetLabel(installedTargets[0])}`;
     };
+    installTargets.forEach(t => {
+      const b = buttons[t];
+      if (!b.install || !b.uninstall) return;
+      b.install.onclick = async () => {
+        b.install.disabled = true;
+        b.install.textContent = "Installing...";
+        status.textContent = `Installing ${t} and image...`;
+        status.classList.remove("error");
+        status.hidden = false;
+        const result = t === "persona" ? await installPersona(installId) : await installRole(installId);
+        if (result.ok) {
+          syncCard();
+        } else {
+          b.install.disabled = false;
+          b.install.textContent = b.installLabel;
+          status.textContent = "Install failed: " + result.error;
+          status.classList.add("error");
+          alert("Install failed: " + result.error);
+        }
+      };
+      b.uninstall.onclick = async () => {
+        const msg = `Uninstall "${pretty}"?` + "\n\n" +
+          `This will delete all of your chats and history with this ${t}. ` +
+          "This cannot be undone.";
+        if (!window.confirm(msg)) return;
+        b.uninstall.disabled = true;
+        const ok = t === "persona" ? await uninstallPersona(installId) : await uninstallRole(installId);
+        if (ok) syncCard();
+        else b.uninstall.disabled = false;
+      };
+    });
+    syncCard();
   } else {
-    // hide both for non-roles/personas (stories)
-    el.querySelector(".installBtn").hidden = true;
+    // Stories (and the static browser) never install, so every action stays hidden.
+    [".installBtnRole", ".installBtnPersona", ".uninstallBtnRole", ".uninstallBtnPersona"].forEach(sel => {
+      const b = el.querySelector(sel);
+      if (b) b.hidden = true;
+    });
     el.querySelector(".installStatus").hidden = true;
-    el.querySelector(".uninstallBtn").hidden = true;
   }
 
   return el;
@@ -618,7 +673,12 @@ function itemDate(r) {
 // whether a card's image is blurred.
 function filteredItems() {
   const byOwner = (r) => activeContrib === "all" || (r.owner || "Unknown") === activeContrib;
-  const byInstalled = (r) => sortOrder !== "installed" || installedSet.has(r.gist_id || r.id);
+  // "Installed only" is only offered for Roles, but a character can be
+  // installed as either target, so both are checked before a card is dropped.
+  const installedTarget = mode === "personas" ? "persona" : "role";
+  const byInstalled = (r) => sortOrder !== "installed"
+    || isInstalledAs(installedTarget, r.gist_id || r.id)
+    || (mode === "characters" && isInstalledAs("persona", r.gist_id || r.id));
   const byRating = (r) => {
     if (sortOrder === "sfw-stars-date") return !isNsfwTagged(r);
     if (sortOrder === "nsfw-stars-date") return isNsfwTagged(r);
@@ -628,7 +688,7 @@ function filteredItems() {
   const q = searchQuery.toLowerCase().trim();
   const bySearch = (r) => {
     if (!q) return true;
-    const name = r.rolename || r.storyname || r.personaname || r.id || "";
+    const name = r.rolename || r.storyname || r.personaname || r.charactername || r.name || r.id || "";
     const hay = [name, r.description || "",
       parseTagsField(r.tags).join(" "), r.owner || ""].join(" ").toLowerCase();
     return q.split(/\s+/).every(w => hay.includes(w));
@@ -638,12 +698,16 @@ function filteredItems() {
     list = DATA.roles || [];
   } else if (mode === "stories") {
     list = DATA.stories || [];
+  } else if (mode === "characters") {
+    list = DATA.characters || [];
   } else {
     list = DATA.personas || [];
   }
   list = list.filter(r => byOwner(r) && byInstalled(r) && byRating(r) && byTags(r) && bySearch(r));
-  const byName = (a, b) => String(a.rolename || a.storyname || a.personaname || a.id || "")
-    .localeCompare(String(b.rolename || b.storyname || b.personaname || b.id || ""));
+  // Characters carry charactername, so the name-based tie-break has to read it
+  // too or every character card would sort as an empty name.
+  const nameOf = (r) => r.rolename || r.storyname || r.personaname || r.charactername || r.name || r.id || "";
+  const byName = (a, b) => String(nameOf(a)).localeCompare(String(nameOf(b)));
   const byStars = (a, b) => (Number(b.quality) || 0) - (Number(a.quality) || 0);
   const byNewestFirst = (a, b) => itemDate(b) - itemDate(a);
   const byOldestFirst = (a, b) => itemDate(a) - itemDate(b);
@@ -662,6 +726,8 @@ function itemToCardArgs(kind, r) {
     return { kind, id: String(r.gist_id || r.id || ""), title: r.rolename || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
   } else if (kind === "personas") {
     return { kind, id: String(r.gist_id || r.id || ""), title: r.personaname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
+  } else if (kind === "characters") {
+    return { kind, id: String(r.gist_id || r.id || ""), title: r.charactername || r.name || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
   } else {
     return { kind, id: r.id, title: r.storyname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, sfw: sfw || "unchecked", url: r.gist_url };
   }
@@ -735,14 +801,15 @@ function render() {
 function renderContribs() {
   contribList.innerHTML = "";
   const counts = {};
-  [...(DATA.roles || []), ...(DATA.stories || []), ...(DATA.personas || [])].forEach(r => {
+  [...(DATA.roles || []), ...(DATA.stories || []), ...(DATA.personas || []), ...(DATA.characters || [])].forEach(r => {
     const o = r.owner || "Unknown";
-    counts[o] = counts[o] || { roles: 0, stories: 0, personas: 0 };
+    counts[o] = counts[o] || { roles: 0, stories: 0, personas: 0, characters: 0 };
     if ((DATA.roles || []).includes(r)) counts[o].roles++;
     else if ((DATA.stories || []).includes(r)) counts[o].stories++;
+    else if ((DATA.characters || []).includes(r)) counts[o].characters++;
     else counts[o].personas++;
   });
-  const mkRow = (owner, roles, stories, personas) => {
+  const mkRow = (owner, roles, stories, personas, characters) => {
     const wrap = document.createElement("div");
     wrap.className = "contrib" + (activeContrib === owner ? " active" : "");
     const nameBtn = document.createElement("button");
@@ -764,13 +831,18 @@ function renderContribs() {
     pBtn.className = "linklike";
     pBtn.textContent = `Personas (${owner === "all" ? (DATA.personas || []).length : personas})`;
     pBtn.onclick = () => { activeContrib = owner; setMode("personas"); };
-    sub.append(rBtn, document.createTextNode(" · "), sBtn, document.createTextNode(" · "), pBtn);
+    const cBtn = document.createElement("button");
+    cBtn.className = "linklike";
+    cBtn.textContent = `Characters (${owner === "all" ? (DATA.characters || []).length : characters})`;
+    cBtn.onclick = () => { activeContrib = owner; setMode("characters"); };
+    sub.append(rBtn, document.createTextNode(" · "), sBtn, document.createTextNode(" · "), pBtn,
+      document.createTextNode(" · "), cBtn);
     wrap.appendChild(sub);
     contribList.appendChild(wrap);
   };
   mkRow("all");
   Object.keys(counts).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
-    .forEach(o => mkRow(o, counts[o].roles, counts[o].stories, counts[o].personas));
+    .forEach(o => mkRow(o, counts[o].roles, counts[o].stories, counts[o].personas, counts[o].characters));
 }
 
 function setMode(m) {
@@ -781,6 +853,7 @@ function setMode(m) {
   tabRoles.classList.toggle("active", m === "roles");
   tabStories.classList.toggle("active", m === "stories");
   tabPersonas.classList.toggle("active", m === "personas");
+  tabCharacters.classList.toggle("active", m === "characters");
   renderContribs();
   renderTagUI();
   render();
@@ -790,7 +863,7 @@ function setMode(m) {
 
 function allTags() {
   const set = new Map();
-  [...(DATA.roles || []), ...(DATA.stories || []), ...(DATA.personas || [])].forEach(r => {
+  [...(DATA.roles || []), ...(DATA.stories || []), ...(DATA.personas || []), ...(DATA.characters || [])].forEach(r => {
     parseTagsField(r.tags).forEach(t => set.set(t, (set.get(t) || 0) + 1));
   });
   return [...set.entries()].sort((a, b) => (b[1] - a[1]) || a[0].toLowerCase().localeCompare(b[0].toLowerCase()));

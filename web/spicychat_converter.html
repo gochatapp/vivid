@@ -637,7 +637,7 @@
       setRoleNameNote('');
       processBtn.disabled = true; refreshPublishButton(); refreshLocalButton(); setStatus('Processing with ' + llmLabel() + '...');
       try {
-        const res = await fetch('/api/spicychat_convert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spicychat_text: inputText, role_name: roleNameInput.value.trim(), server_url: llm.server, model: llm.model, image_look: "sultry" }) });
+        const res = await fetch('/api/spicychat_convert', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spicychat_text: inputText, role_name: roleNameInput.value.trim(), server_url: llm.server, model: llm.model, image_look: "sultry", enhance_opening_scene: true }) });
         if (!res.ok) { let msg = 'HTTP ' + res.status; try { msg = (await res.json()).error || msg; } catch (e) {} throw new Error(msg); }
         const data = await res.json();
         openingSceneOut.value = data.opening_scene || '';

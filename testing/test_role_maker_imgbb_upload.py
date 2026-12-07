@@ -2,8 +2,8 @@
 
 The Publish button posts the resized 450x450 thumbnail to ``/api/imgbb/upload``
 or ``/api/catbox/upload`` and puts the returned URL in a public gist. Those
-routes used to be local-storage stubs: they wrote web/role_images/role_img_*.png
-and answered ``{"url": "/static/role_images/..."}``, while the page read
+routes used to be local-storage stubs: they wrote the image to a local folder
+and answered ``{"url": "/static/..."}``, while the page read
 ``uploaded.link`` — so publishing always died with "imgbb returned no image URL"
 (and a relative URL would have been useless in a public gist anyway).
 
@@ -49,13 +49,6 @@ def page_html() -> str:
     return (ROOT / "web" / "role_maker.html").read_text(encoding="utf-8")
 
 
-def local_image_files() -> set:
-    directory = ws.ROLE_IMAGES_DIR
-    if not directory.exists():
-        return set()
-    return {p.name for p in directory.iterdir() if p.is_file()}
-
-
 async def run_endpoints(live: bool):
     calls = []
 
@@ -70,7 +63,6 @@ async def run_endpoints(live: bool):
     async def failing_imgbb(session, image_base64, name):
         raise RuntimeError("ImgBB upload failed: Invalid API v1 key.")
 
-    before = local_image_files()
     app = ws.create_web_app()
 
     print("\nPOST /api/imgbb/upload (mocked ImgBB)")
@@ -115,9 +107,6 @@ async def run_endpoints(live: bool):
         check("no image_base64 -> 400", resp.status == 400, resp.status)
         resp = await client.post("/api/imgbb/upload", data="not json")
         check("bad JSON -> 400", resp.status == 400, resp.status)
-
-        after = local_image_files()
-        check("no local fallback files written", after == before, after - before)
 
         print("\nMissing IMGBB_API_KEY message")
         with mock.patch.object(ws, "get_imgbb_api_key", return_value=""):

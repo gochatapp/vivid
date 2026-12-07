@@ -326,6 +326,7 @@
     let PERSONA_CACHE = {};
     let PERSONA_IMAGE_CACHE = {};
     let undoSnapshot = null;
+    let PERSONA_PROMPTS = {};
 
     async function fetchTemplateText(name) {
       if (TEMPLATE_CACHE[name]) return TEMPLATE_CACHE[name];
@@ -344,6 +345,18 @@
       PERSONA_CACHE[name] = d.text || "";
       PERSONA_IMAGE_CACHE[name] = d.image_desc || "";
             return PERSONA_CACHE[name];
+    }
+
+    async function loadPersonaPrompts() {
+      try {
+        const res = await fetch("/api/llm_prompts", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          PERSONA_PROMPTS = data.persona_maker || {};
+        }
+      } catch (e) {
+        console.warn("Failed to load persona prompts:", e);
+      }
     }
     let LLM_SERVERS = [];
     let LLM_MODELS = [];
@@ -744,13 +757,14 @@
         // 1) Description
         const guidance = await personaTemplateGuidance();
         const enhanced = await callAi(
+          PERSONA_PROMPTS.persona_description?.system ||
           "You are an expert character-persona writer. Rewrite the user's rough persona idea into a vivid, " +
           "consistent persona description that works as a system prompt for a chatbot persona. " +
           "Fill in missing details, keep it coherent, and add clear sections when helpful. " +
           "Never leave fields blank or write 'unknown'/'not specified'. " +
           "Return only the finished persona description - no preamble, no commentary, no template markers." +
           (filter ? " Also incorporate this focus: " + filter + "." : "") + guidance,
-          "Rough persona idea:\n" + desc
+          (PERSONA_PROMPTS.persona_description?.user || "Rough persona idea:\n") + desc
         );
         // The rough idea in card 3 stays untouched; the polished persona goes
         // into the editable description box in card 4.
@@ -770,7 +784,7 @@
             "Do not mention the medium or rendering technique - the user sets that. " +
             "Start directly with the visual description: no greeting, no preamble, no label such as 'Prompt:', " +
             "no explanation, no quotes, no bullet points, one paragraph only.",
-            "Persona description:\n" + enhanced
+            (PERSONA_PROMPTS.persona_image_prompt?.user || "Persona description:\n") + enhanced
           );
           // Strip any chatter/markup the model wrapped around the prompt.
           imagePrompt = cleanImagePrompt(rawPrompt) || rawPrompt.trim();
@@ -784,7 +798,7 @@
           summary = await callAi(
             "Write a single compact paragraph of about 50 words describing the persona. " +
             "It is used as a GitHub gist description. Return only the summary, no preamble, no template markers.",
-            "Persona description:\n" + enhanced
+            (PERSONA_PROMPTS.persona_image_prompt?.user || "Persona description:\n") + enhanced
           );
         } catch (e) { summary = ""; }
         summary = (summary || enhanced).split(/\s+/).filter(Boolean).slice(0, 50).join(" ");
@@ -799,7 +813,7 @@
               "You name chatbot personas. Reply with the persona's full name: a first name followed " +
               "by a last name (two words, at most 24 characters, no honorific such as Dr or Ms). " +
               "Reply with the name alone - no quotes, no punctuation, no label such as 'Name:', no explanation.",
-              "Persona description:\n" + enhanced
+              (PERSONA_PROMPTS.persona_image_prompt?.user || "Persona description:\n") + enhanced
             ));
           } catch (e) { /* keep the field empty; the user can still type a name */ }
           syncSaveButtons();

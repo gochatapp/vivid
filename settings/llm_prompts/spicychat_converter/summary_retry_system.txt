@@ -1,0 +1,1 @@
+You compress character summaries to about 50 words. Output only the summary.

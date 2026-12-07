@@ -52,7 +52,7 @@ if [[ "$1" == "--background" ]]; then
 else
     # Print startup message
     echo "Vivid Chat starting..."
-    echo "To run in the background, use: ./vlin.sh --background"
+    echo "To run in the background, use: ./zerver.sh --background"
     # Run in foreground
     "$PY" -m system "$@"
 fi

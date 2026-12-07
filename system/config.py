@@ -105,7 +105,7 @@ CHATS_STORIES_DIR = BASE_DIR / "chats_stories"
 # Chats section (one-on-one roles, chat histories, backups)
 CHATS_DIR = CHATS_STORIES_DIR / "chats"
 CHAT_PERSONAS_DIR = CHATS_DIR / "personas"
-CHAT_ROLES_DIR = CHATS_DIR / "roles"  # Both .txt and .jpg files go here
+CHAT_ROLES_DIR = CHATS_DIR / "roles"  # Definition files and their image files go here
 CHAT_CONTEXT_DIR = CHATS_DIR / "chat_context"
 CHAT_CONFIG_DIR = CHATS_DIR / "config"
 CHAT_BACKUPS_DIR = CHATS_DIR / "backups"
@@ -116,7 +116,7 @@ STORIES_DIR = CHATS_STORIES_DIR / "stories"
 
 # Legacy directory aliases (pointing to new structure for backward compatibility)
 ROLES_DIR = CHAT_ROLES_DIR
-ROLE_IMAGES_DIR = CHAT_ROLES_DIR  # Images stored alongside .txt files
+ROLE_IMAGES_DIR = CHAT_ROLES_DIR  # Images stored alongside .txt and .md files
 CONTEXT_DIR = CHAT_CONTEXT_DIR
 SETTINGS_DIR = BASE_DIR / "settings"
 

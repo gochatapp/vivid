@@ -127,17 +127,24 @@ function makeCardElement() {
   tags.className = "tags";
   const actions = new StubEl("div");
   actions.className = "card-actions";
-  const installBtn = new StubEl("button");
-  installBtn.className = "installBtn";
+  // The template ships two install/uninstall pairs: roles and personas each use
+  // one, while characters (installable either way) use both.
+  const installBtnRole = new StubEl("button");
+  installBtnRole.className = "installBtn installBtnRole";
+  const installBtnPersona = new StubEl("button");
+  installBtnPersona.className = "installBtn installBtnPersona";
   const installStatus = new StubEl("span");
   installStatus.className = "installStatus";
-  const uninstallBtn = new StubEl("button");
-  uninstallBtn.className = "uninstallBtn";
+  const uninstallBtnRole = new StubEl("button");
+  uninstallBtnRole.className = "uninstallBtn uninstallBtnRole";
+  const uninstallBtnPersona = new StubEl("button");
+  uninstallBtnPersona.className = "uninstallBtn uninstallBtnPersona";
 
   link.appendChild(img);
   row.appendChild(stars);
   body.append(name, row, desc, tags, actions);
-  actions.append(installBtn, installStatus, uninstallBtn);
+  actions.append(installBtnRole, installBtnPersona, installStatus,
+    uninstallBtnRole, uninstallBtnPersona);
   card.append(link, body);
 
   card._lookup = {
@@ -148,13 +155,22 @@ function makeCardElement() {
     ".stars-row": row,
     ".desc": desc,
     ".tags": tags,
-    ".installBtn": installBtn,
+    ".installBtnRole": installBtnRole,
+    ".installBtnPersona": installBtnPersona,
     ".installStatus": installStatus,
-    ".uninstallBtn": uninstallBtn
+    ".uninstallBtnRole": uninstallBtnRole,
+    ".uninstallBtnPersona": uninstallBtnPersona
   };
   card.body = body;
   card.row = row;
   card.stars = stars;
+  card.actions = {
+    installRole: installBtnRole,
+    installPersona: installBtnPersona,
+    uninstallRole: uninstallBtnRole,
+    uninstallPersona: uninstallBtnPersona,
+    status: installStatus
+  };
   return card;
 }
 
@@ -267,6 +283,64 @@ async function runFile(scriptPath) {
         walk(localNoQuality).includes(localNoQuality.stars) &&
         localNoQuality.stars.hidden === true);
 
+  // Characters are published once but installable as a role or as a persona,
+  // so their cards wire both button pairs; roles and personas keep one.
+  const characterData = local.itemToCardArgs("characters", {
+    charactername: "Mira_Vale",
+    title: "detective"
+  });
+  check("character title comes from charactername",
+        characterData.title === "Mira_Vale", characterData.title);
+  check("character card subtitle is passed through",
+        characterData.subtitle === "detective", characterData.subtitle);
+
+  const roleOnlyCard = local.card({ ...ROLE, kind: "roles" });
+  check("role card shows the role install button",
+        roleOnlyCard.actions.installRole.hidden === false);
+  check("role card hides the persona install button",
+        roleOnlyCard.actions.installPersona.hidden === true,
+        String(roleOnlyCard.actions.installPersona.hidden));
+
+  const personaOnlyCard = local.card({ ...ROLE, kind: "personas" });
+  check("persona card shows the persona install button",
+        personaOnlyCard.actions.installPersona.hidden === false);
+  check("persona card hides the role install button",
+        personaOnlyCard.actions.installRole.hidden === true);
+
+  const CHAR = { ...ROLE, kind: "characters", id: "abcdefabcdefabcdefabcdefabcdefab" };
+  const characterCard = local.card(CHAR);
+  check("character card shows both install targets",
+        characterCard.actions.installRole.hidden === false &&
+        characterCard.actions.installPersona.hidden === false);
+  check("character card labels the role install target",
+        characterCard.actions.installRole.textContent === "Install as Role",
+        characterCard.actions.installRole.textContent);
+  check("character card starts with both uninstall buttons hidden",
+        characterCard.actions.uninstallRole.hidden === true &&
+        characterCard.actions.uninstallPersona.hidden === true);
+  check("character card labels the second install target",
+        characterCard.actions.installPersona.textContent === "Install as Persona",
+        characterCard.actions.installPersona.textContent);
+
+  // Installing from the card must flip only the clicked target and report it.
+  local.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) });
+  const clickedCard = local.card(CHAR);
+  await clickedCard.actions.installPersona.onclick();
+  check("installing a character as a persona hides that install button",
+        clickedCard.actions.installPersona.hidden === true);
+  check("installing a character as a persona shows its uninstall button",
+        clickedCard.actions.uninstallPersona.hidden === false);
+  check("the role target stays installable after a persona install",
+        clickedCard.actions.installRole.hidden === false);
+  check("the status line names the persona target",
+        clickedCard.actions.status.textContent === "Installed as Persona",
+        clickedCard.actions.status.textContent);
+
+  const stillNotRole = local.card(CHAR);
+  check("re-rendered character card remembers the persona install",
+        stillNotRole.actions.installPersona.hidden === true &&
+        stillNotRole.actions.installRole.hidden === false);
+
   // The static browser (/browse?static=1) keeps the copy button next to stars.
   const stat = await loadScript(scriptPath, "?static=1");
   const staticCard = stat.card(ROLE);
@@ -279,6 +353,13 @@ async function runFile(scriptPath) {
   const copyBtn = staticRow.children.find(c => c.className === "copyGistBtn");
   check("static card adds the copy-gist button beside the stars", !!copyBtn);
 
+  const staticCharacterCard = stat.card({ ...ROLE, kind: "characters", id: "abcdefabcdefabcdefabcdefabcdefab" });
+  check("static card hides every install button",
+        staticCharacterCard.actions.installRole.hidden === true &&
+        staticCharacterCard.actions.installPersona.hidden === true &&
+        staticCharacterCard.actions.uninstallRole.hidden === true &&
+        staticCharacterCard.actions.uninstallPersona.hidden === true);
+
   const staticNoQuality = stat.card({ ...ROLE, quality: 0 });
   check("unrated static card hides the stars but keeps the copy button",
         staticNoQuality.stars.hidden === true &&
@@ -286,8 +367,19 @@ async function runFile(scriptPath) {
 }
 
 async function main() {
-  await runFile(path.join(__dirname, "..", "web", "static", "app.js"));
-  await runFile(path.join(__dirname, "..", "web", "app.js"));
+  const staticPath = path.join(__dirname, "..", "web", "static", "app.js");
+  const sourcePath = path.join(__dirname, "..", "web", "app.js");
+
+  // The page loads web/static/app.js, which is a hand-maintained copy of
+  // web/app.js. A forgotten copy would silently ship stale code, so the two
+  // must stay byte-identical.
+  console.log("\nweb/static/app.js");
+  check("static bundle matches web/app.js",
+        fs.readFileSync(staticPath, "utf8") === fs.readFileSync(sourcePath, "utf8"),
+        "copy web/app.js over web/static/app.js");
+
+  await runFile(staticPath);
+  await runFile(sourcePath);
 
   console.log("\n" + PASS + " passed, " + FAIL + " failed");
   if (FAIL) process.exitCode = 1;

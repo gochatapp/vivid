@@ -35,6 +35,8 @@ except ImportError:
 # same hips-up, attractive, smiling, personality-driven portrait, so the wording
 # is shared instead of copied.
 from tools.image_prompt_rules import (
+    # Re-exported on purpose: testing/test_role_image_prompt.py asserts this
+    # module and system/web_server share the exact same rules objects.
     IMAGE_PROMPT_DETAILS,
     IMAGE_PROMPT_RULES,
     enforce_image_prompt_rules,
@@ -65,6 +67,31 @@ from tools.summary_rules import (
     clamp_summary,
     summary_length_ok,
     summary_word_count,
+)
+
+# Prompt loader for externalized LLM prompts
+import sys
+from pathlib import Path
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from system.prompt_loader import (
+    get_spicychat_role_description,
+    get_spicychat_role_description_system,
+    get_spicychat_role_description_expand,
+    get_spicychat_role_description_expand_system,
+    get_spicychat_summary_50_words,
+    get_spicychat_summary_50_words_system,
+    get_spicychat_summary_retry,
+    get_spicychat_summary_retry_system,
+    get_spicychat_image_prompt,
+    get_spicychat_image_prompt_system,
+    get_spicychat_opening_scene_enhance,
+    get_spicychat_opening_scene_enhance_system,
+    get_image_prompt_rules,
+    get_image_prompt_details,
+    get_role_description_rules,
+    get_summary_rules,
+    get_summary_format,
 )
 
 
@@ -426,22 +453,70 @@ class SpicyChatConverter:
         self.llm_client = llm_client
     
     def build_opening_scene(self, sections: SpicyChatSections) -> str:
-        """Combine Greeting and Scenario into opening_scene."""
+        """Combine Greeting and Scenario into opening_scene.
+
+        The two parts are separated by a blank line, never a '---' rule. The
+        save paths in system/web_server.py and system/handlers.py keep only the
+        text before a '\\n---\\n' marker (it introduces an optional summary), so
+        a horizontal rule here would silently drop the Scenario on save.
+        Flowing one-paragraph prose is the LLM's job (enhance_opening_scene),
+        not something a blind string merge can do.
+        """
         parts = []
         if sections.greeting:
             parts.append(sections.greeting.strip())
         if sections.scenario:
             parts.append(sections.scenario.strip())
-        return "\n\n---\n\n".join(parts) if parts else ""
+        return "\n\n".join(parts) if parts else ""
     
+    async def enhance_opening_scene(self, raw_scene: str, name: str = "") -> str:
+        """Rewrite the combined Greeting + Scenario into a polished opening scene.
+
+        SpicyChat greetings are usually a rough sketch, so when an LLM client is
+        available the raw scene is rewritten into something vivid and immersive
+        before it is used as context for the other fields. Any failure falls back
+        to the raw scene so a conversion never loses the source text.
+        """
+        raw_scene = (raw_scene or "").strip()
+        if not self.llm_client or not raw_scene:
+            return raw_scene
+
+        name_rule = (
+            f"The character is {name}. Keep that name throughout and never "
+            "introduce a different name for them, even when the source text uses "
+            "one.\n"
+            if name else ""
+        )
+        prompt = get_spicychat_opening_scene_enhance().format(
+            name_rule=name_rule,
+            opening_scene=raw_scene[:4000],
+        )
+        system_prompt = get_spicychat_opening_scene_enhance_system()
+
+        try:
+            raw = await self.llm_client.chat([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ], temperature=0.8, max_tokens=1500)
+        except Exception:
+            return raw_scene
+
+        enhanced = _clean_llm_block(raw)
+        return enhanced or raw_scene
+
     def build_role_description(self, sections: SpicyChatSections) -> str:
-        """Combine Personality and Example Dialogues into role_description."""
+        """Combine Personality and Example Dialogues into role_description.
+
+        Blank-line join for the same reason as ``build_opening_scene``: a '---'
+        rule is the app's "summary follows" marker, so it must not leak into
+        source text the model can echo back into a saved field.
+        """
         parts = []
         if sections.personality:
             parts.append(sections.personality.strip())
         if sections.example_dialogues:
             parts.append(sections.example_dialogues.strip())
-        return "\n\n---\n\n".join(parts) if parts else ""
+        return "\n\n".join(parts) if parts else ""
     
     async def generate_role_description(self, source: str, opening_scene: str = "", name: str = "") -> str:
         """Write the Role Description field as a full 400+ word character sheet.
@@ -463,30 +538,18 @@ class SpicyChatConverter:
             "that fits the character and use the full name in the Name line.\n"
             if name else ""
         )
-        prompt = f"""You are writing the role file for a roleplay bot. Turn the SpicyChat copy below into a single Role Description.
+        prompt_template = get_spicychat_role_description()
+        prompt = prompt_template.format(
+            role_description_rules=get_role_description_rules(),
+            name_rule=name_rule,
+            source=source[:6000],
+            opening_scene=(opening_scene or "").strip()[:1500],
+        )
 
-REQUIREMENTS:
-- {ROLE_DESCRIPTION_RULES}
-- {ROLE_DESCRIPTION_FORMAT}
-- Keep the character's personality, quirks and speech style, and keep their example dialogues (write {{{{char}}}} for the character and {{{{user}}}} for the player, exactly like the source text).
-- Plain prose only: no markdown headings beyond the four labelled lines above, no bullet lists, no commentary.
-{name_rule}
-SpicyChat Source (Personality + Example Dialogues):
-{source[:6000]}
-
-Opening Scene (for setting, tone and the current situation):
-{(opening_scene or "").strip()[:1500]}
-
-Output ONLY the role description."""
+        system_prompt = get_spicychat_role_description_system()
 
         raw = await self.llm_client.chat([
-            {
-                "role": "system",
-                "content": (
-                    "You write complete roleplay character sheets of at least "
-                    f"{ROLE_DESCRIPTION_MIN_WORDS} words. Output only the role description."
-                ),
-            },
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ], temperature=0.8, max_tokens=1500)
 
@@ -500,26 +563,18 @@ Output ONLY the role description."""
 
     async def _expand_role_description(self, text: str, name: str = "") -> str:
         """One retry when the model undershoots the 400-word floor."""
-        prompt = f"""The role description below is only {word_count(text)} words. Rewrite it at {ROLE_DESCRIPTION_MIN_WORDS} words or more.
+        prompt_template = get_spicychat_role_description_expand()
+        prompt = prompt_template.format(
+            role_description_rules=get_role_description_rules(),
+            current_words=word_count(text),
+            text=text[:6000],
+        )
 
-- {ROLE_DESCRIPTION_RULES}
-- {ROLE_DESCRIPTION_FORMAT}
-- Keep every fact, line of dialogue and personality detail already there; add depth, history, mannerisms and scene detail around them.
-
-Role Description:
-{text[:6000]}
-
-Output ONLY the rewritten role description."""
+        system_prompt = get_spicychat_role_description_expand_system()
 
         try:
             raw = await self.llm_client.chat([
-                {
-                    "role": "system",
-                    "content": (
-                        "You expand roleplay character sheets to at least "
-                        f"{ROLE_DESCRIPTION_MIN_WORDS} words. Output only the role description."
-                    ),
-                },
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
             ], temperature=0.8, max_tokens=1800)
         except Exception:
@@ -554,28 +609,17 @@ Output ONLY the rewritten role description."""
             "text uses a different one.\n"
             if name else ""
         )
-        prompt = f"""You are a character summarizer for roleplay.
-
-REQUIREMENTS:
-- {SUMMARY_RULES}
-- {SUMMARY_FORMAT}
-{name_rule}
-Character Description:
-{role_description[:6000]}
-
-Opening Scene Context:
-{opening_scene[:1000]}
-
-Output ONLY the summary text."""
+        prompt_template = get_spicychat_summary_50_words()
+        prompt = prompt_template.format(
+            summary_rules=SUMMARY_RULES,
+            summary_format=SUMMARY_FORMAT,
+            name_rule=name_rule,
+            role_description=role_description[:6000],
+            opening_scene=(opening_scene or "")[:1000],
+        )
         
         result = _clean_llm_block(await self.llm_client.chat([
-            {
-                "role": "system",
-                "content": (
-                    "You are a precise character summarizer. Never write more "
-                    f"than {SUMMARY_MAX_WORDS} words."
-                ),
-            },
+            {"role": "system", "content": get_spicychat_summary_50_words_system()},
             {"role": "user", "content": prompt}
         ], temperature=0.5, max_tokens=200))
         if not result:
@@ -591,27 +635,20 @@ Output ONLY the summary text."""
 
     async def _retry_summary(self, draft: str, name_rule: str = "") -> str:
         """One corrective rewrite when the draft misses the word budget."""
-        prompt = f"""Rewrite the character summary below to {SUMMARY_TARGET_WORDS} words.
+        prompt_template = get_spicychat_summary_retry()
+        prompt = prompt_template.format(
+            summary_rules=get_summary_rules(),
+            summary_format=get_summary_format(),
+            draft_words=summary_word_count(draft),
+            name_rule=name_rule,
+            draft=draft,
+        )
 
-The draft is {summary_word_count(draft)} words; the hard limit is {SUMMARY_MAX_WORDS} words.
-- {SUMMARY_RULES}
-- {SUMMARY_FORMAT}
-- Keep the character's name, their core personality and their visual signature.
-{name_rule}
-Draft summary:
-{draft}
-
-Output ONLY the rewritten summary."""
+        system_prompt = get_spicychat_summary_retry_system()
 
         try:
             raw = await self.llm_client.chat([
-                {
-                    "role": "system",
-                    "content": (
-                        "You compress character summaries to about "
-                        f"{SUMMARY_TARGET_WORDS} words. Output only the summary."
-                    ),
-                },
+                {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
             ], temperature=0.3, max_tokens=200)
         except Exception:
@@ -622,9 +659,11 @@ Output ONLY the rewritten summary."""
     async def generate_perchance_image_prompt(self, role_description: str, opening_scene: str, name: str = "", image_look: str = "") -> str:
         """Generate Perchance.org-style image prompt using LLM.
 
-        The instructions below are Role Maker's (``tools/image_prompt_rules.py``)
-        so a converted SpicyChat character gets the same hips-up, attractive,
-        smiling, personality-driven portrait Role Maker produces.
+        The prompt lives in ``settings/llm_prompts/spicychat_converter/image_prompt.txt``
+        and is filled with Role Maker's shared instructions
+        (``settings/llm_prompts/shared/image_prompt_rules.txt``), so a converted
+        SpicyChat character gets the same hips-up, attractive, smiling,
+        personality-driven portrait Role Maker produces.
         """
         if not self.llm_client:
             # Fallback: same framing the LLM instructions ask for, with the
@@ -645,25 +684,18 @@ Output ONLY the rewritten summary."""
             f"IMAGE LOOK: {image_look}. Incorporate this look into the visual style.\n"
             if image_look else ""
         )
-        prompt = f"""You are an expert at writing Perchance.org AI image generation prompts. Create a detailed image prompt for a character based on their description.
-
-REQUIREMENTS:
-- {IMAGE_PROMPT_RULES}
-- {IMAGE_PROMPT_DETAILS}
-- Focus: visual appearance ONLY -- no story plot, no meta-instructions, no roleplay directions, no character names
-- Style: clean, comma-separated descriptive tags/phrases suitable for Perchance image generators
-- Art style tags: e.g., "anime style", "manga style", "detailed illustration", "cel shaded", "soft lighting"
-{name_rule}{look_rule}
-Character Description:
-{role_description[:6000]}
-
-Opening Scene Context (for vibe):
-{opening_scene[:500]}
-
-Output ONLY the image prompt as a single line of comma-separated tags. No explanations, no markdown, no labels."""
+        prompt_template = get_spicychat_image_prompt()
+        prompt = prompt_template.format(
+            image_prompt_rules=get_image_prompt_rules(),
+            image_prompt_details=get_image_prompt_details(),
+            name_rule=name_rule,
+            look_rule=look_rule,
+            role_description=role_description[:6000],
+            opening_scene=(opening_scene or "")[:500],
+        )
 
         result = await self.llm_client.chat([
-            {"role": "system", "content": "You are a Perchance.org image prompt expert. Output only comma-separated visual tags."},
+            {"role": "system", "content": get_spicychat_image_prompt_system()},
             {"role": "user", "content": prompt}
         ], temperature=0.7, max_tokens=300)
 
@@ -715,7 +747,8 @@ Output ONLY the image prompt as a single line of comma-separated tags. No explan
             return base
         return sanitize_name(full)
 
-    async def convert(self, text: str, name: str = "", image_look: str = "sultry") -> RoleOutput:
+    async def convert(self, text: str, name: str = "", image_look: str = "sultry",
+                      enhance_opening_scene: bool = False) -> RoleOutput:
         """Convert SpicyChat text to structured role output.
 
         ``name`` is the canonical character name -- the converter page passes
@@ -724,6 +757,12 @@ Output ONLY the image prompt as a single line of comma-separated tags. No explan
         normalised to the canonical name instead of blending the two. A
         first-name-only name is then completed with the surname the Role
         Description invents, so the Role Name box gets a full name as well.
+
+        ``enhance_opening_scene`` rewrites the combined Greeting + Scenario into
+        a polished opening scene with the LLM before it is used as context for
+        the other fields. It is opt-in so callers that only want the four parsed
+        fields keep the raw scene, and it falls back to the raw scene whenever
+        there is no LLM client or the model returns nothing usable.
         """
         # Parse sections
         sections = self.parser.parse(text)
@@ -740,6 +779,9 @@ Output ONLY the image prompt as a single line of comma-separated tags. No explan
         
         # Build combined fields
         opening_scene = self.build_opening_scene(sections)
+        if enhance_opening_scene and opening_scene:
+            opening_scene = await self.enhance_opening_scene(
+                opening_scene, name=canonical)
         source_description = self.build_role_description(sections) or opening_scene
 
         # The Role Description is the bot's role file, so the LLM writes it as a
@@ -800,6 +842,8 @@ Environment variables for LLM (optional):
     parser.add_argument('-o', '--output', help='Output JSON file (default: stdout)')
     parser.add_argument('--pretty', action='store_true', help='Pretty print formatted text to stdout')
     parser.add_argument('--no-llm', action='store_true', help='Skip LLM calls, use fallback only')
+    parser.add_argument('--no-enhance-opening-scene', action='store_true',
+                        help='Keep the raw Greeting + Scenario as the opening scene')
     parser.add_argument('--name', help='Canonical character name (default: page header)')
     parser.add_argument('--llm-url', help='LLM API base URL')
     parser.add_argument('--llm-key', help='LLM API key')
@@ -854,7 +898,9 @@ Environment variables for LLM (optional):
     # Convert
     converter = SpicyChatConverter(llm_client)
     try:
-        result = await converter.convert(input_text, name=args.name or "")
+        result = await converter.convert(
+            input_text, name=args.name or "",
+            enhance_opening_scene=not args.no_enhance_opening_scene)
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)

@@ -86,6 +86,7 @@ let scEditElem = -1;
 let scAssign = { url: "", meta: "" };
 let scUndoSnapshot = null;
 let scBusy = false;
+let SC_PROMPTS = {};
 
 /* LLM configuration (server/model picker), mirroring role_maker.html. */
 const SC_LLM_STORE = "storyCreatorLlm";
@@ -784,12 +785,15 @@ async function scEnhance(kind) {
   scMessage("Enhancing " + target.label + " (" + scLlmLabel() + ")...");
 
   try {
-    const enhanced = await scCallAi(
+    const sysPrompt = SC_PROMPTS[target.label + "_description"]?.system ||
       "You write a " + target.label + " description for a story. Make things up to fill every field.\n" +
       "Keep the structure of the original, use clear headings and fields, and expand thin sections.\n" +
       "Invent plausible details for every missing field so the " + target.label + " feels complete. " +
       "Never leave a field blank and never write 'Not specified', 'Unknown', or similar filler.\n" +
-      "Keep it concise and directly usable. No preamble, no commentary.",
+      "Keep it concise and directly usable. No preamble, no commentary.";
+
+    const enhanced = await scCallAi(
+      sysPrompt,
       target.label.charAt(0).toUpperCase() + target.label.slice(1) + " name: " + displayName +
       "\n\nORIGINAL DESCRIPTION:\n" + original
     );
@@ -1090,6 +1094,9 @@ function scInit() {
   scEl.enhanceCharBtn.addEventListener("click", () => scEnhance("character"));
   scEl.enhanceElemBtn.addEventListener("click", () => scEnhance("element"));
   scEl.undoEnhanceBtn.addEventListener("click", scUndoEnhance);
+
+  // Load prompts from settings
+  loadStoryPrompts();
 
   scEl.copyCharPromptBtn.addEventListener("click", () => scCopyPrompt(
     scEl.charImagePrompt,

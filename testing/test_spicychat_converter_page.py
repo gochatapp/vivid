@@ -145,6 +145,8 @@ async def run():
         check("script reads the API role_name", "data.role_name" in body)
         check("script sends the Role Name box to the API",
               "role_name: roleNameInput.value.trim()" in body)
+        check("script asks the API to enhance the opening scene",
+              "enhance_opening_scene: true" in body)
         check("script guards typed names",
               "roleNameInput.dataset.touched !== '1'" in body)
         check("script explains a rename",

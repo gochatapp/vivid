@@ -17,6 +17,8 @@ Run:  python testing/test_gemini_provider.py
 """
 
 import asyncio
+from contextlib import redirect_stdout
+import io
 import os
 import sys
 from pathlib import Path
@@ -28,6 +30,7 @@ sys.path.insert(0, str(ROOT))
 from google.genai import types
 from google.genai.models import AsyncModels
 
+import system.config as config_module
 from system.providers import GeminiProvider, create_provider
 from system.web_server import _EDITOR_TYPES
 
@@ -222,6 +225,37 @@ async def check_chat_legacy_sdk():
     check("legacy method called once", len(fake.calls) == 1, len(fake.calls))
 
 
+async def check_debug_logging():
+    print("\nDebug request/response logging")
+    had_debug = "DEBUG" in config_module.CONFIG
+    original_debug = config_module.CONFIG.get("DEBUG")
+    provider = _provider(_FakeAsyncModels())
+    messages = [{"role": "user", "content": "ping"}]
+    try:
+        config_module.CONFIG["DEBUG"] = False
+        output = io.StringIO()
+        with redirect_stdout(output):
+            await provider.chat(MODEL, messages, {})
+        check("debug off suppresses LLM logs", output.getvalue() == "", output.getvalue())
+
+        config_module.CONFIG["DEBUG"] = True
+        output = io.StringIO()
+        with redirect_stdout(output):
+            response = await provider.chat(MODEL, messages, {})
+        logged = output.getvalue()
+        check("debug on logs provider, model, and prompt",
+              "provider=google-test" in logged and MODEL in logged and "ping" in logged,
+              logged)
+        check("debug on logs returned response",
+              response == "pong" and "[LLM response]" in logged and "pong" in logged,
+              logged)
+    finally:
+        if had_debug:
+            config_module.CONFIG["DEBUG"] = original_debug
+        else:
+            config_module.CONFIG.pop("DEBUG", None)
+
+
 async def check_list_models():
     print("\nModel listing (offline fake client)")
     fake = _FakeListModels([
@@ -306,6 +340,7 @@ async def run():
     check_model_resolution()
     await check_chat_uses_installed_method()
     await check_chat_legacy_sdk()
+    await check_debug_logging()
     await check_list_models()
     check_sdk_surface()
     check_editor_mapping()
