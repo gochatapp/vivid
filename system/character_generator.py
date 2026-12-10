@@ -87,6 +87,20 @@ CHARACTER_DETAILS_SCHEMA = {
         "Enemies to lovers",
         "Strictly rivalry",
     ),
+    "adultAgeMode": _enum("All ages", "18+ only", "21+ only"),
+    "contentRating": _enum("Suggestive", "Explicit adult", "Graphic adult"),
+    "sexualOpenness": _enum("Reserved", "Open to suggestion", "Eager", "Very forward"),
+    "consentStandard": _enum("Consent required", "Mutual and enthusiastic"),
+    "sceneIntensity": _enum("Romantic", "Suggestive", "Explicit", "Graphic"),
+    "relationshipIntent": _enum(
+        "Casual",
+        "Friends with benefits",
+        "Romantic and sexual",
+        "Purely sexual",
+    ),
+    "powerDynamic": _enum("Equal", "Dominant", "Submissive", "Switch"),
+    "sexualPreferences": {"type": "string"},
+    "hardLimits": {"type": "string"},
 }
 
 
@@ -191,6 +205,14 @@ async def generate_character_details(
         "(for example, Japanese, Canadian, American, or Spanish); do not use the "
         "generic value 'Human', and leave the field blank when no specific identity "
         "is supported. "
+        "Determine the age and adultAgeMode from the starting idea. Use All ages when "
+        "no adult-only threshold is stated. Use 18+ only when the starting idea or user "
+        "fields specify 18+, adults, or adult characters without another threshold. Use "
+        "21+ only when the starting idea or user fields explicitly specify 21+. "
+        "Keep the character age consistent with the selected adult age rule: All ages "
+        "allows any age, while 18+ only and 21+ only require the corresponding minimum "
+        "age. For All ages, do not use sexual or coercive content involving minors. "
+        "For adult-only controls, never generate minors or sexual contact without consent. "
         "Return only one JSON object with every schema key and no markdown or prose. "
         "Use empty strings for unknown string or integer values and empty arrays for "
         "unknown checkbox groups. For checkbox groups, return only the allowed choices; "

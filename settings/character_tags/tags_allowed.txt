@@ -2,10 +2,10 @@
 
 Tag      | Meaning
 ---------|---------------------------------------------------------------
-SFW      | Suitable for general audiences; focus is on plot/tension.
-NSFW     | High sexual content; the focus is on the physical acts.
-Mature   | High emotional/violent content; heavy language or dark themes.
-18+      | The highest level; combines extreme physicals with dark/taboo themes.
+SFW      | Suitable for general audiences; non-sexual or only suggestive content.
+NSFW     | Explicit adult sexual content; the focus may include physical acts.
+Mature   | Adult emotional, violent, heavy, or dark themes; may or may not include sex.
+18+      | Adult-only graphic or extreme sexual content combined with mature themes.
 
 ## 2. Genre
 
@@ -58,6 +58,10 @@ Who the characters are to one another, or the nature of their relationships.
 | Arranged Marriage   | A relationship formed through an arrangement                 |
 | Multiple Partners   | Stories involving multiple romantic partners                 |
 | Strangers to Lovers | Romance between people who initially don't know each other   |
+| Casual Relationship | A connection based on low-commitment or casual dating        |
+| Friends with Benefits | Friendship paired with a consensual sexual relationship     |
+| Romantic & Sexual   | A relationship that combines romance and sexual intimacy      |
+| Purely Sexual       | A relationship whose focus is consensual physical intimacy   |
 
 ## 4. Lead Character
 
@@ -167,3 +171,12 @@ The central ideas, emotional experiences, conflicts, or dynamics explored by the
 | Mystery & Discovery  | Uncovering hidden information or forgotten history        |
 | Hope Against Odds    | Maintaining hope in difficult circumstances               |
 | Slow-Build Trust     | Trust developing gradually through shared experiences     |
+| Mutual Consent       | Partners communicate and maintain clear mutual agreement     |
+| Sexual Openness      | One or more characters openly express sexual desire           |
+| Seduction            | Attraction develops through teasing or deliberate persuasion |
+| Sexual Tension       | Strong unresolved attraction or desire between characters     |
+| Dominant Role        | A consenting character leads or directs relationship dynamics |
+| Submissive Role      | A consenting character follows or yields relationship control |
+| Switch Role          | A consenting character alternates between dominant and submissive roles |
+| Equal Dynamic        | Partners share control and make decisions as equals           |
+| Power Dynamic        | Consenting partners explore unequal or shifting relationship control |

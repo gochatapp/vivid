@@ -156,7 +156,7 @@ def build_full_system_prompt(bot: 'BotInstance') -> str:
         if intensity_path.exists():
             intensity_desc = intensity_path.read_text(encoding='utf-8').strip()
             if intensity_desc:
-                role_content += f"\n\nSMUT INTENSITY ({bot.smut_intensity}): {intensity_desc}"
+                role_content += f"\n\nSPICY INTENSITY ({bot.smut_intensity}): {intensity_desc}"
     
     except Exception:
         pass
@@ -258,6 +258,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
         "• `.roles` - List all available roles (chat mode only)\n"
         "• `.open` - Load opening scene for current role into the conversation\n\n"
+        "• `.web` - Show the Vivid web dashboard link\n\n"
         "*Personas (user identity)*\n"
         "• `.persona` / `.per` - List personas; `.persona N` switches persona\n"
         "• `.persona i` / `.persona image` - List all personas with their images\n"
@@ -294,7 +295,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.status` / `.s` - Show current settings\n"
         "• `.verbose` / `.v` - Toggle response details\n"
         "• `.trace [on|off]` - Toggle request tracing\n"
-        "• `.lazy` / `.lz` - Toggle commands without the dot\n\n"
+        "• `.lazy` / `.lz` - Toggle commands without the dot\n"
+        "• `.spicy [1-5]` - Set spice level: 🌶️ / 🌶️🌶️ / 🌶️🌶️🌶️ / 🌶️🌶️🌶️🌶️ / 🌶️🌶️🌶️🌶️🌶️\n\n"
         "*Voice (text to speech)*\n"
         "• `.voice` / `.voice on|off` - Toggle spoken replies\n"
         "• `.voice [1-10]` - Set speed: `1` = normal, `2` = 1.2x, `9`+ = 1.9x; decimals like `1.5` work\n"
@@ -1260,6 +1262,7 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     status_lines.append(voice_status)
     status_lines.append(f"😴 Lazy Mode: `{'ON' if bot.lazy_mode else 'OFF'}`")
+    status_lines.append(f"🌶️ Spicy: `{bot.smut_intensity}` {'🌶️' * bot.smut_intensity}")
     status_lines.append(f"💾 Context: ~{total_estimated//1024}.{total_estimated%1024//100}k used of {bot.context_limit//1024}k tokens (≈{len(bot.chat_history)-1} msgs, {size_kb}KB)")
     status_lines.append(f"📏 Length: `{f'~{bot.response_length} words' if bot.response_length else 'None'}`")
     status_lines.append(f"📝 Trace Mode: `{'ON' if bot.trace_mode else 'OFF'}`")
@@ -1483,7 +1486,7 @@ async def role_summary_command(update: Update, context: ContextTypes.DEFAULT_TYP
         if intensity_path.exists():
             intensity_desc = intensity_path.read_text(encoding='utf-8').strip()
             if intensity_desc:
-                role_content += f"\n\nSMUT INTENSITY ({bot.smut_intensity}): {intensity_desc}"
+                role_content += f"\n\nSPICY INTENSITY ({bot.smut_intensity}): {intensity_desc}"
     except Exception:
         pass
     prompt = f"{instruction_text}\n\nROLE PROFILE CONTENT:\n{role_content}"
@@ -2347,27 +2350,27 @@ async def last_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_and_log(update, text, bot=bot)
 
 
-async def spice_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Set or display SPICE intensity level (1-5)."""
+async def spicy_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Set or display the SPICY intensity level (1-5)."""
     if update.effective_user.id != get_telegram_user_id():
         return
     bot = get_bot(context, update)
     if not context.args:
         # display current
         peppers = "🌶️" * bot.smut_intensity
-        await reply_and_log(update, f"🌶️ Current SPICE level: {bot.smut_intensity} {peppers}", bot=bot)
+        await reply_and_log(update, f"🌶️ Current SPICY level: {bot.smut_intensity} {peppers}", bot=bot)
         return
     arg = context.args[0].lower()
     if arg in ["clear", "reset", "off", "none"]:
         bot.smut_intensity = 1
         bot.save_active_context_and_status()
-        await reply_and_log(update, "🌶️ SPICE level reset to default (1) 🌶️", bot=bot)
+        await reply_and_log(update, "🌶️ SPICY level reset to default (1) 🌶️", bot=bot)
         return
     if arg in ["help", "h", "?"]:
         # Display help with all spice levels - doesn't go to context
         from .config import SETTINGS_DIR
         intensity_dir = SETTINGS_DIR / "intensity_levels"
-        lines = ["🌶️ **SPICE LEVELS** 🌶️\n"]
+        lines = ["🌶️ **SPICY LEVELS** 🌶️\n"]
         for i in range(1, 6):
             peppers = "🌶️" * i
             level_file = intensity_dir / f"{i}.txt"
@@ -2376,7 +2379,7 @@ async def spice_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if desc.startswith("1 | "):
                 desc = desc[4:]
             lines.append(f"**Level {i}** {peppers}\n{desc}\n")
-        lines.append("Usage: `.spice [1-5]` | `.spice clear` | `.spice help`")
+        lines.append("Usage: `.spicy [1-5]` | `.spicy clear` | `.spicy help`")
         await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
         return
     try:
@@ -2386,9 +2389,9 @@ async def spice_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         bot.smut_intensity = val
         bot.save_active_context_and_status()
         peppers = "🌶️" * val
-        await reply_and_log(update, f"🌶️ SPICE level set to {val} {peppers}", bot=bot)
+        await reply_and_log(update, f"🌶️ SPICY level set to {val} {peppers}", bot=bot)
     except ValueError:
-        await reply_and_log(update, "❌ Usage: `.spice [1-5]` or `.spice clear` to reset.", bot=bot)
+        await reply_and_log(update, "❌ Usage: `.spicy [1-5]` or `.spicy clear` to reset.", bot=bot)
 
 
 async def length_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -2713,6 +2716,20 @@ async def c_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await context_command(update, context)
 
 
+async def web_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Shows the local Vivid web dashboard link."""
+    if update.effective_user.id != get_telegram_user_id():
+        return
+
+    port = int(os.environ.get("VIVID_WEB_PORT", "3030"))
+    web_url = f"http://localhost:{port}"
+    await reply_and_log(
+        update,
+        f"🌐 **Vivid Web Dashboard**\n{web_url}",
+        bot=get_bot(context, update),
+    )
+
+
 async def open_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Loads the opening scene for the current role, displays it to the user,
@@ -2798,7 +2815,7 @@ LAZY_COMMAND_MAP = {
     "summary": summary_command,
     "mf": mf_command, "modelsfiltered": mf_command,
     "clear": clear_actions, "clean": clear_actions, "cl": clear_actions,
-    "spice": spice_command,
+    "spicy": spicy_command,
     "del": delete_last_message, "context": context_command, "c": c_command,
     "recap": recap_command, "story": story_command,
     "stories": stories_command, "st": st_command,
@@ -2808,7 +2825,8 @@ LAZY_COMMAND_MAP = {
     "resend": resend_last_message, "char": char_command,
     "element": element_command, "el": element_command,
     "install": install_command,
-    "open": open_command
+    "open": open_command,
+    "web": web_command,
 }
 
 
@@ -2906,6 +2924,8 @@ def setup_handlers(app: Application):
     app.add_handler(PrefixHandler(".", "el", element_command))
     app.add_handler(PrefixHandler(".", "install", install_command))
     app.add_handler(PrefixHandler(".", "open", open_command))
+    app.add_handler(PrefixHandler(".", "web", web_command))
+    app.add_handler(PrefixHandler(".", "spicy", spicy_command))
     app.add_handler(MessageHandler(filters.Regex(r"^\.help(\s|$)"), help_command))
     app.add_handler(MessageHandler(filters.Regex(r"^\.h(\s|$)"), h_command))
     app.add_handler(MessageHandler(filters.Regex(r"^\."), handle_failed_command))

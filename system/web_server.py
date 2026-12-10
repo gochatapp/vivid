@@ -5,6 +5,7 @@ All web-specific code lives here, NOT in vivid.py.
 
 import base64
 import binascii
+import asyncio
 import json
 import os
 import re
@@ -1007,7 +1008,7 @@ async def api_server_models(request: Request) -> Response:
     """List models for a specific server/provider."""
     server = request.query.get("server", "")
     if not server:
-        return web.json_response({"models": [], "live": False})
+        return web.json_response({"models": [], "live": False, "error": "No server was selected."})
 
     provider = None
     for name, prov in providers.items():
@@ -1021,13 +1022,25 @@ async def api_server_models(request: Request) -> Response:
             break
 
     if not provider:
-        return web.json_response({"models": [], "live": False})
+        return web.json_response({"models": [], "live": False, "error": "The selected server is not available."})
 
     try:
-        models = await provider.list_models()
+        models = await asyncio.wait_for(provider.list_models(), timeout=12)
         return web.json_response({"models": models, "live": True})
-    except Exception:
-        return web.json_response({"models": [], "live": False})
+    except asyncio.TimeoutError:
+        return web.json_response({
+            "models": [],
+            "live": False,
+            "error": "Timed out while reading models from the selected server."
+        })
+    except Exception as exc:
+        detail = str(exc).strip()
+        return web.json_response({
+            "models": [],
+            "live": False,
+            "error": "Unable to read models from the selected server."
+            + ((" " + detail) if detail else "")
+        })
 
 
 async def api_character_gen_details(request: Request) -> Response:
