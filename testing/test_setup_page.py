@@ -3,7 +3,7 @@ Smoke test for the /setup page styling.
 
 Only issues GET requests (no /api/config POST), so it never starts bots or
 touches the real config. It verifies the page still serves, still references
-/static/setup.js, and uses the Role Maker design (sticky blurred header, #161f2e
+/static/setup.js, and uses the shared Vivid design (sticky blurred header, #161f2e
 cards with rounded-2xl corners, indigo gradient primary button, #0b1017 input
 wells, indigo focus ring) instead of the old blue palette.
 
@@ -48,10 +48,10 @@ async def run():
         check("references /static/setup.js", "/static/setup.js" in body)
         check("has the ImgBB key field", 'id="imgbb_api_key"' in body)
 
-        # Role Maker design tokens now drive the page.
+        # Shared Vivid design tokens drive the page.
         check("gradient primary button", "from-indigo-600" in body)
-        check("role maker card surface", "bg-[#161f2e]" in body)
-        check("role maker card radius", "rounded-2xl" in body)
+        check("card surface", "bg-[#161f2e]" in body)
+        check("card radius", "rounded-2xl" in body)
         check("indigo hover/accent", "#6366f1" in body)
         check("dark input background", "#0b1017" in body)
         check("page background", "#0b0f17" in body)

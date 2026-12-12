@@ -5,9 +5,13 @@ chats/personas/ in the same format browser.html uses.
 Covers:
   * ``_detect_gist_tag`` finds GOCHATAPPPERSONATAG_* and ignores the
     ``*_summary.txt`` blurb persona gists ship next to the real file
-  * ``install_command`` routes a persona gist to ``_install_persona_from_gist``
-    and writes ``<name>!<gist_id>.txt`` plus ``<name>!<gist_id>.png`` (image
-    taken from thumb.md) into ``CHAT_PERSONAS_DIR`` - never chats/roles/
+  * a plain ``.install <link>`` is story-only: persona and role gists are
+    refused with a pointer at ``.install persona`` / ``.install role``
+  * ``.install persona <link>`` routes the gist to the store installer used by
+    browser.html, which writes ``<name>!<gist_id>.txt`` plus
+    ``<name>!<gist_id>.png`` (image taken from thumb.md) into
+    ``CHAT_PERSONAS_DIR`` - never chats/roles/
+  * the chat-side ``_install_persona_from_gist`` writes the same files
   * opening scenes are not installed with personas
   * persona names are sanitised exactly like web_server._sanitize_role_name
   * an empty persona file fails with a clear message
@@ -248,25 +252,62 @@ async def run():
         check("empty name falls back",
               handlers._sanitize_persona_name(" ") == "persona")
 
-        print("\n.install: persona gist")
+        print("\n.install: plain install is story-only")
         gist_root = make_gist_dir(tmp_dir / "gist_persona")
         personas_dir = tmp_dir / "personas"
         roles_dir = tmp_dir / "roles"
         roles_dir.mkdir()
         recorder = UrlOpenRecorder(make_api_payload(gist_root))
         update = StubUpdate(handlers.get_telegram_user_id())
-        context = StubContext([GIST_ID])
         with mock.patch.object(handlers, "CHAT_PERSONAS_DIR", personas_dir), \
                 mock.patch.object(handlers, "CHAT_ROLES_DIR", roles_dir), \
                 mock.patch.object(handlers.urllib.request, "urlopen", recorder), \
                 mock.patch.object(handlers.urllib.request, "urlretrieve",
                                   make_fake_urlretrieve(gist_root)):
-            await handlers.install_command(update, context)
+            await handlers.install_command(update, StubContext([GIST_ID]))
+        status_text = update.message.status.text if update.message.status else ""
+        check("plain .install refuses a persona gist",
+              f".install persona {GIST_ID}" in status_text, status_text)
+        check("refused persona install writes nothing",
+              not personas_dir.exists()
+              and not any(roles_dir.iterdir()),
+              str([p.name for p in personas_dir.iterdir()])
+              if personas_dir.exists() else "")
+
+        role_tag = "GOCHATAPPROLETAG_Aria.txt"
+        role_recorder = UrlOpenRecorder({
+            "files": {
+                role_tag: {
+                    "filename": role_tag,
+                    "raw_url": (
+                        f"https://gist.githubusercontent.com/tester/{GIST_ID}"
+                        f"/raw/{role_tag}"
+                    ),
+                }
+            }
+        })
+        update = StubUpdate(handlers.get_telegram_user_id())
+        with mock.patch.object(handlers.urllib.request, "urlopen", role_recorder):
+            await handlers.install_command(update, StubContext([GIST_ID]))
+        status_text = update.message.status.text if update.message.status else ""
+        check("plain .install refuses a role gist",
+              f".install role {GIST_ID}" in status_text, status_text)
+
+        print("\n_install_persona_from_gist: persona file layout")
+        status = StubStatusMessage()
+        with mock.patch.object(handlers, "CHAT_PERSONAS_DIR", personas_dir), \
+                mock.patch.object(handlers, "CHAT_ROLES_DIR", roles_dir), \
+                mock.patch.object(handlers.urllib.request, "urlopen", recorder), \
+                mock.patch.object(handlers.urllib.request, "urlretrieve",
+                                  make_fake_urlretrieve(gist_root)):
+            await handlers._install_persona_from_gist(
+                GIST_ID, gist_root, gist_root / TAG_FILE, status,
+            )
 
         persona_txt = personas_dir / f"{PERSONA_NAME}!{GIST_ID}.txt"
         persona_png = personas_dir / f"{PERSONA_NAME}!{GIST_ID}.png"
         summary_txt = personas_dir / f"{PERSONA_NAME}_summary!{GIST_ID}.txt"
-        status_text = update.message.status.text if update.message.status else ""
+        status_text = status.text
         check("writes <name>!<gist>.txt", persona_txt.exists(),
               str([p.name for p in personas_dir.iterdir()])
               if personas_dir.exists() else "personas dir missing")

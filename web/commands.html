@@ -84,7 +84,7 @@
         <div class="cmd-item"><div class="cmd-trigger">.image</div><div class="cmd-desc">Show role and persona images (chat) or the story image and character images (story)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.summary r [N] <span class="alias">/ .summary role [N] / .rs [N] / .rolesummary [N]</span></div><div class="cmd-desc">Summarize the current role (optional prompt N)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.roles</div><div class="cmd-desc">List all available roles (chat mode only)</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.open</div><div class="cmd-desc">Load the opening scene for the current role into the conversation</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.open</div><div class="cmd-desc">Load the opening scene for the current role into the conversation (spoken as a voice note when voice mode is on)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.web</div><div class="cmd-desc">Show the Vivid web dashboard link</div></div>
       </div>
     </section>
@@ -122,8 +122,9 @@
         <div class="cmd-item"><div class="cmd-trigger">.element <span class="alias">/ .el</span></div><div class="cmd-desc">List story elements</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.element [N|NAME] [on|off] <span class="alias">/ .element all off</span></div><div class="cmd-desc">Toggle a story element, or deactivate all of them</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.element edit N <span class="alias">/ .element save NAME TEXT</span></div><div class="cmd-desc">Show a story element, or save one</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.install GIST_ID_OR_URL</div><div class="cmd-desc">Install a role, story, or persona gist; character gists require an explicit target</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.install role|persona GIST_ID_OR_URL</div><div class="cmd-desc">Install a character gist as a role or persona</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.install GIST_ID_OR_URL</div><div class="cmd-desc">Install a story gist (story tags only; characters need an explicit target)</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.install role GIST_ID_OR_URL</div><div class="cmd-desc">Install a character or role gist as a role</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.install persona GIST_ID_OR_URL</div><div class="cmd-desc">Install a character or persona gist as a persona</div></div>
       </div>
     </section>
 

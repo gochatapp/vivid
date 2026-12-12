@@ -178,6 +178,8 @@
   .card .stars-row {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
+    row-gap: 6px;
     min-height: 36px;
   }
   .card .stars-row .stars {
@@ -188,12 +190,12 @@
     flex: 0 0 auto;
     min-width: 36px;
     height: 36px;
-    padding: 0 8px;
+    padding: 0 10px;
     margin-left: 6px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 5px;
     border-radius: 10px;
     background: rgba(99, 102, 241, 0.12);
     border: 1px solid rgba(99, 102, 241, 0.35);
@@ -204,6 +206,15 @@
     transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
+  }
+  /* Characters show one button per install target (role / persona), stories a
+     single plain link, so keep the labels compact enough to sit beside the
+     star rating and wrap as a pair when the card is narrow. */
+  .card .stars-row .copyGistBtn .copyLabel {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    white-space: nowrap;
   }
   .card .stars-row .copyGistBtn:hover {
     background: rgba(99, 102, 241, 0.25);
@@ -339,7 +350,7 @@
         </div>
         <div>
           <h1 class="text-lg font-bold text-white leading-tight">Browser</h1>
-          <p class="text-xs text-slate-400 hidden sm:block">Explore Roles, Characters, Stories & Personas</p>
+          <p class="text-xs text-slate-400 hidden sm:block">Explore Characters & Stories</p>
         </div>
       </div>
       <a href="/browser" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-lg transition-all">
@@ -357,17 +368,11 @@
     <aside id="sidebar" class="md:col-span-2 space-y-4 bg-[#161f2e] border border-slate-800/80 rounded-2xl p-4 shadow-xl">
       <!-- Section Tabs -->
       <nav class="sideSection space-y-1">
-        <button id="tabRoles" class="tab active">
-          <i class="fa-solid fa-user-ninja w-4"></i> Roles
+        <button id="tabCharacters" class="tab active">
+          <i class="fa-solid fa-users w-4"></i> Characters
         </button>
         <button id="tabStories" class="tab">
           <i class="fa-solid fa-book-open w-4"></i> Stories
-        </button>
-        <button id="tabPersonas" class="tab">
-          <i class="fa-solid fa-mask w-4"></i> Personas
-        </button>
-        <button id="tabCharacters" class="tab">
-          <i class="fa-solid fa-users w-4"></i> Characters
         </button>
       </nav>
 
@@ -399,7 +404,7 @@
         <div class="bbLeft flex-1 flex items-center gap-3">
           <div class="relative flex-1">
             <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs"></i>
-            <input id="searchInput" type="search" placeholder="Search roles, characters, stories, personas..." autocomplete="off" class="w-full rounded-xl pl-9 pr-3 py-2 text-xs" />
+            <input id="searchInput" type="search" placeholder="Search characters and stories..." autocomplete="off" class="w-full rounded-xl pl-9 pr-3 py-2 text-xs" />
           </div>
           <span id="resultCount" class="text-xs text-slate-400 whitespace-nowrap font-medium"></span>
         </div>
@@ -420,7 +425,7 @@
         </div>
       </div>
 
-      <!-- Grid Container for Role / Story Cards -->
+      <!-- Grid Container for Character / Story Cards -->
       <div id="grid"></div>
 
       <!-- Bottom Pagination -->
@@ -455,6 +460,6 @@
   </template>
 
   <!-- External Script -->
-  <script src="/static/app.js?v=23"></script>
+  <script src="/static/app.js?v=24"></script>
 </body>
 </html>

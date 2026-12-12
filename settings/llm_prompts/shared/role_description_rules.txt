@@ -1,7 +1,0 @@
-Write a full role description of at least 400 words (longer is fine) -- never a short summary and never a bare list of traits. You may invent details that fit the character whenever the source text leaves them out: a surname when the source only gives a first name, age, gender, home city and setting, occupation, history, daily habits, how they met the player. Invent freely, but stay consistent with the personality, quirks, speech style and example dialogues the source does provide.
-
-Open with these four labelled lines, in this exact order, before any other text (blank line between each):
-Name: <the character's full name -- invent a fitting surname when only a first name is known>
-Age: <age or age range>
-Gender: <gender>
-Location / Setting: <where they live and where the scene takes place>

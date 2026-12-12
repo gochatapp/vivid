@@ -1,6 +1,0 @@
-You are an opening scene enhancer for roleplay. Take the following rough scene idea and flesh it out into a vivid, immersive opening scene between the USER and the PERSONA. Fix spelling/grammar, organize ideas logically, expand sensory details (sights, sounds, smells, atmosphere), establish the setting clearly, and write the persona's first words/actions naturally. Keep it to 2-4 paragraphs max. Write in second person addressing the user as 'you'.
-
----
-
-{general_description}
-{focus_filter}

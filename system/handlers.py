@@ -257,7 +257,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.reload` - Reload current role; `.image` - Show role/persona images (chat) or story/character images (story)\n"
         "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
         "• `.roles` - List all available roles (chat mode only)\n"
-        "• `.open` - Load opening scene for current role into the conversation\n\n"
+        "• `.open` - Load opening scene for current role into the conversation (spoken as a voice note when voice mode is on)\n\n"
         "• `.web` - Show the Vivid web dashboard link\n\n"
         "*Personas (user identity)*\n"
         "• `.persona` / `.per` - List personas; `.persona N` switches persona\n"
@@ -280,8 +280,9 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.element` / `.el` - List story elements\n"
         "• `.element [N|NAME] [on|off]`; `.element all off`\n"
         "• `.element edit N`; `.element save NAME TEXT`\n"
-        "• `.install GIST_ID_OR_URL` - Install a role, story, or persona gist\n"
-        "• `.install role|persona GIST_ID_OR_URL` - Install a character gist as a role or persona\n\n"
+        "• `.install GIST_ID_OR_URL` - Install a story gist\n"
+        "• `.install role GIST_ID_OR_URL` - Install a character (or role) gist as a role\n"
+        "• `.install persona GIST_ID_OR_URL` - Install a character (or persona) gist as a persona\n\n"
         "*Chats and history*\n"
         "• `.clear` - Clear conversation memory; backs up the chat or story first\n"
         "• `.clean` / `.cl` - Clear memory, back it up, and remove chat messages\n"
@@ -893,6 +894,39 @@ async def send_voice_reply(update: Update, mp3_bytes: bytes) -> None:
     )
 
 
+async def send_voice_for_text(update: Update, text: str, bot) -> bool:
+    """Speaks *text* as a Telegram voice note when voice mode is enabled.
+
+    Shared by `.open` and ``handle_message`` so both narrate the same way and
+    a TTS failure never breaks the text reply. Returns True when a voice note
+    was actually sent.
+    """
+    if not text or not getattr(bot, "voice_mode", False):
+        return False
+
+    try:
+        from .tts import synthesize_speech, strip_markdown
+        clean_text = strip_markdown(text)
+        if not clean_text:
+            return False
+        mp3_bytes = await synthesize_speech(
+            clean_text,
+            voice=getattr(bot, "voice_name", None),
+            speed=getattr(bot, "voice_speed", None),
+        )
+        if not mp3_bytes:
+            return False
+        try:
+            await send_voice_reply(update, mp3_bytes)
+        except Exception as e:
+            print(f"⚠️ Voice send error: {e}")
+            return False
+        return True
+    except Exception as e:
+        print(f"⚠️ TTS error: {e}")
+        return False
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, incoming_text=None):
     """
     The primary message handler for LLM interactions.
@@ -992,23 +1026,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, inc
         bot.append_to_log(bot.chat_history[-1])
         bot.save_active_context_and_status()
 
-        if bot.voice_mode:
-            try:
-                from .tts import synthesize_speech, strip_markdown
-                clean_text = strip_markdown(reply)
-                if clean_text:
-                    mp3_bytes = await synthesize_speech(
-                        clean_text,
-                        voice=bot.voice_name,
-                        speed=bot.voice_speed,
-                    )
-                    if mp3_bytes:
-                        try:
-                            await send_voice_reply(update, mp3_bytes)
-                        except Exception as e:
-                            print(f"⚠️ Voice send error: {e}")
-            except Exception as e:
-                print(f"⚠️ TTS error: {e}")
+        # Voice mode: speak the reply after the text has been delivered
+        await send_voice_for_text(update, reply, bot)
 
         if bot.verbose_mode:
             minutes = int(bot.last_latency // 60)
@@ -1976,11 +1995,19 @@ def _sanitize_persona_name(name):
 
 async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
-    Installs a role, story, or persona from a GitHub Gist using the GitHub API.
-    Usage: .install <gist_id_or_url> or .install <role|persona> <gist_id_or_url>
-    Detects GOCHATAPPROLETAG_* for roles, GOCHATAPPSTORYTAG_* for stories, and
-    GOCHATAPPPERSONATAG_* for personas (which install into chats/personas/).
-    Character gists require an explicit role or persona target.
+    Installs a story, role, or persona from a GitHub Gist using the GitHub API.
+
+    Usage:
+      .install <gist_id_or_url>                  story gists only
+      .install role <gist_id_or_url>             install a role/character gist as a role
+      .install persona <gist_id_or_url>          install a persona/character gist as a persona
+
+    A plain `.install` is story-only because a character gist has two valid
+    targets (role and persona) and the bot cannot guess which one the user
+    wants. Character gists (GOCHATAPPCHARACTERTAG_*, see CHARACTER_TAG_PREFIX)
+    and bare role/persona gists point the user at the explicit form instead.
+    GOCHATAPPROLETAG_* installs into chats/roles/, GOCHATAPPSTORYTAG_* into
+    stories/ and GOCHATAPPPERSONATAG_* into chats/personas/.
     Accepts full gist URLs or just the gist ID.
     """
     if update.effective_user.id != get_telegram_user_id():
@@ -1993,8 +2020,8 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not args:
         await reply_and_log(
             update,
-            "❌ Usage: `.install <gist_id_or_url>` or "
-            "`.install role <gist_id_or_url>` / `.install persona <gist_id_or_url>`",
+            "❌ Usage: `.install <story_link>`, "
+            "`.install role <link>` or `.install persona <link>`",
         )
         return
 
@@ -2043,7 +2070,7 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             for filename in files
         ):
             await status_msg.edit_text(
-                "❌ Character gists need an install target. Use "
+                "❌ That is a character gist. Use "
                 f"`.install role {gist_id}` or `.install persona {gist_id}`."
             )
             return
@@ -2051,10 +2078,25 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Detect role, story, or persona tag
         role_tag_filename, story_tag_filename, persona_tag_filename = _detect_gist_tag(files)
 
-        if not role_tag_filename and not story_tag_filename and not persona_tag_filename:
+        # A plain `.install` only handles stories: role and persona gists need
+        # the explicit target so the same gist can be installed either way.
+        if role_tag_filename:
             await status_msg.edit_text(
-                "❌ No recognized tag found (GOCHATAPPROLETAG_*, "
-                "GOCHATAPPSTORYTAG_* or GOCHATAPPPERSONATAG_*)"
+                "❌ That is a role gist. Use "
+                f"`.install role {gist_id}` to install it."
+            )
+            return
+        if persona_tag_filename:
+            await status_msg.edit_text(
+                "❌ That is a persona gist. Use "
+                f"`.install persona {gist_id}` to install it."
+            )
+            return
+        if not story_tag_filename:
+            await status_msg.edit_text(
+                "❌ No story tag found (GOCHATAPPSTORYTAG_*). A plain "
+                "`.install <link>` only installs stories - use "
+                "`.install role <link>` or `.install persona <link>` for characters."
             )
             return
 
@@ -2079,16 +2121,8 @@ async def install_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     except Exception as e:
                         print(f"Failed to download {filename}: {e}")
 
-            # Process based on tag type
-            if role_tag_filename:
-                role_tag_file = gist_root / role_tag_filename
-                await _install_role_from_gist(gist_id, gist_root, role_tag_file, status_msg, github_token)
-            elif story_tag_filename:
-                story_tag_file = gist_root / story_tag_filename
-                await _install_story_from_gist(gist_id, gist_root, story_tag_file, status_msg, github_token)
-            elif persona_tag_filename:
-                persona_tag_file = gist_root / persona_tag_filename
-                await _install_persona_from_gist(gist_id, gist_root, persona_tag_file, status_msg, github_token)
+            story_tag_file = gist_root / story_tag_filename
+            await _install_story_from_gist(gist_id, gist_root, story_tag_file, status_msg, github_token)
 
     except urllib.error.HTTPError as e:
         if e.code == 404:
@@ -2787,6 +2821,10 @@ async def open_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # attaches the Telegram message ids to the assistant turn added above, so
     # `.del` / `.clean` can remove it again.
     await reply_and_log(update, f"📖 **Opening Scene:**\n\n{opening_scene}", bot=bot)
+
+    # Voice mode: narrate the scene as a voice note too, so opening a role
+    # sounds the same as a normal bot reply.
+    await send_voice_for_text(update, opening_scene, bot)
 
     if not already_loaded:
         bot.save_active_context_and_status()

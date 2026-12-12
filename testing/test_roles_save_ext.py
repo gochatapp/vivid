@@ -1,5 +1,5 @@
 """
-Regression test: /api/roles/save must honour ``image_ext`` so a Role Maker image
+Regression test: /api/roles/save must honour ``image_ext`` for the converter's
 is written beside the role with its real format. Before this, every portrait was
 forced to <name>.jpg even when the bytes were an animated WebP.
 

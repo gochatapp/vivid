@@ -1,4 +1,4 @@
-"""Verify SpicyChat role thumbnail upload routes to the selected host."""
+"""Verify role thumbnail upload routes to the selected host."""
 
 import asyncio
 import sys

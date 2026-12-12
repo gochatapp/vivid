@@ -1,5 +1,5 @@
 /*
- * Headless test for the /browse card rating stars (web/static/app.js).
+ * Headless test for /browse cards and character install actions.
  *
  * Regression: card() used to call starsRow.remove() in non-static mode. The
  * `.stars` element is a *child* of `.stars-row`, so removing the row deleted
@@ -127,8 +127,7 @@ function makeCardElement() {
   tags.className = "tags";
   const actions = new StubEl("div");
   actions.className = "card-actions";
-  // The template ships two install/uninstall pairs: roles and personas each use
-  // one, while characters (installable either way) use both.
+  // Character cards can install the same gist as either a role or persona.
   const installBtnRole = new StubEl("button");
   installBtnRole.className = "installBtn installBtnRole";
   const installBtnPersona = new StubEl("button");
@@ -185,6 +184,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 10));
 
 async function loadScript(scriptPath, search) {
   const elements = new Map();
+  const copied = [];
   const cardTpl = { content: { cloneNode: () => makeCardElement() } };
   const body = new StubEl("body");
   const documentStub = {
@@ -202,15 +202,25 @@ async function loadScript(scriptPath, search) {
     },
     addEventListener() {}
   };
+  // copyToClipboard uses the async Clipboard API when the page is a secure
+  // context, so the stub records every copied string for the copy-button tests.
   const windowStub = {
     location: { search },
     innerWidth: 1200,
+    isSecureContext: true,
     addEventListener() {}
   };
   const context = vm.createContext({
     document: documentStub,
     window: windowStub,
-    navigator: { clipboard: { writeText: () => Promise.resolve() } },
+    navigator: {
+      clipboard: {
+        writeText: (text) => {
+          copied.push(text);
+          return Promise.resolve();
+        }
+      }
+    },
     URLSearchParams,
     fetch: async () => ({ ok: false, status: 404, json: async () => ({}), text: async () => "" }),
     setTimeout,
@@ -219,12 +229,29 @@ async function loadScript(scriptPath, search) {
     confirm: () => true,
     console
   });
+  context.__copied = copied;
   vm.runInContext(fs.readFileSync(scriptPath, "utf8"), context, {
     filename: path.basename(scriptPath)
   });
   await tick(); // let the fire-and-forget load() settle
   return context;
 }
+
+// The copy buttons live in the stars row next to the rating.
+function copyButtons(row) {
+  return row.children.filter(c => c.className === "copyGistBtn");
+}
+
+function copyTarget(row, target) {
+  return copyButtons(row).find(c => c.attributes["data-copy-target"] === target);
+}
+
+function copyLabel(btn) {
+  const label = btn.children.find(c => c.className === "copyLabel");
+  return label ? label.textContent : "";
+}
+
+const click = (btn) => btn.onclick({ preventDefault() {}, stopPropagation() {} });
 
 function starsText(stars) {
   return stars.children.map(child => child.textContent).join("|");
@@ -235,10 +262,10 @@ async function runFile(scriptPath) {
   const label = path.relative(path.join(__dirname, ".."), scriptPath);
   console.log("\n" + label);
 
-  const ROLE = {
-    kind: "roles",
+  const ITEM = {
+    kind: "stories",
     id: "0123456789abcdef0123456789abcdef",
-    title: "test_role",
+    title: "test_story",
     img: "https://example.test/thumb.jpg",
     desc: "A description.",
     tags: '["SFW","Romance"]',
@@ -250,13 +277,13 @@ async function runFile(scriptPath) {
 
   // The local browser (/browse) is the non-static path.
   const local = await loadScript(scriptPath, "");
-  const roleData = local.itemToCardArgs("roles", {
-    rolename: "Jane_Doe",
+  const storyData = local.itemToCardArgs("stories", {
+    storyname: "The_Detective",
     title: "roommate"
   });
-  check("role JSON title is passed to the card subtitle",
-        roleData.subtitle === "roommate", roleData.subtitle);
-  const localCard = local.card(ROLE);
+  check("story title is passed to the card subtitle",
+        storyData.subtitle === "roommate", storyData.subtitle);
+  const localCard = local.card(ITEM);
   const localNodes = walk(localCard);
   const localStars = localCard.stars;
   check("local card keeps the stars element in the DOM",
@@ -270,21 +297,20 @@ async function runFile(scriptPath) {
   check("local card shows the 5/5 label",
         localStars.children.some(c => c.className === "stars-num" && c.textContent === " 5/5"));
   check("local card formats the title",
-        localCard.querySelector(".name").textContent === "Test Role (roommate)",
+        localCard.querySelector(".name").textContent === "Test Story (roommate)",
         localCard.querySelector(".name").textContent);
-  const localCardWithoutSubtitle = local.card({ ...ROLE, subtitle: " " });
+  const localCardWithoutSubtitle = local.card({ ...ITEM, subtitle: " " });
   check("local card omits empty subtitles",
-        localCardWithoutSubtitle.querySelector(".name").textContent === "Test Role");
+        localCardWithoutSubtitle.querySelector(".name").textContent === "Test Story");
   check("local card sets the star tooltip",
         localStars.title === "5 of 5 - completeness rating", localStars.title);
 
-  const localNoQuality = local.card({ ...ROLE, quality: 0 });
+  const localNoQuality = local.card({ ...ITEM, quality: 0 });
   check("unrated local card keeps hidden stars (no row-removal crash)",
         walk(localNoQuality).includes(localNoQuality.stars) &&
         localNoQuality.stars.hidden === true);
 
-  // Characters are published once but installable as a role or as a persona,
-  // so their cards wire both button pairs; roles and personas keep one.
+  // Characters are published once but installable as a role or as a persona.
   const characterData = local.itemToCardArgs("characters", {
     charactername: "Mira_Vale",
     title: "detective"
@@ -294,20 +320,7 @@ async function runFile(scriptPath) {
   check("character card subtitle is passed through",
         characterData.subtitle === "detective", characterData.subtitle);
 
-  const roleOnlyCard = local.card({ ...ROLE, kind: "roles" });
-  check("role card shows the role install button",
-        roleOnlyCard.actions.installRole.hidden === false);
-  check("role card hides the persona install button",
-        roleOnlyCard.actions.installPersona.hidden === true,
-        String(roleOnlyCard.actions.installPersona.hidden));
-
-  const personaOnlyCard = local.card({ ...ROLE, kind: "personas" });
-  check("persona card shows the persona install button",
-        personaOnlyCard.actions.installPersona.hidden === false);
-  check("persona card hides the role install button",
-        personaOnlyCard.actions.installRole.hidden === true);
-
-  const CHAR = { ...ROLE, kind: "characters", id: "abcdefabcdefabcdefabcdefabcdefab" };
+  const CHAR = { ...ITEM, kind: "characters", id: "abcdefabcdefabcdefabcdefabcdefab" };
   const characterCard = local.card(CHAR);
   check("character card shows both install targets",
         characterCard.actions.installRole.hidden === false &&
@@ -341,34 +354,86 @@ async function runFile(scriptPath) {
         stillNotRole.actions.installPersona.hidden === true &&
         stillNotRole.actions.installRole.hidden === false);
 
-  // The static browser (/browse?static=1) keeps the copy button next to stars.
+  // The static browser (/browse?static=1) copies the install commands.
   const stat = await loadScript(scriptPath, "?static=1");
-  const staticCard = stat.card(ROLE);
+  const staticCard = stat.card(ITEM);
   const staticRow = staticCard.row;
   const staticStars = staticCard.stars;
   check("static card keeps the stars inside the row",
         staticRow.children.includes(staticStars));
   check("static card renders the same rating",
         starsText(staticStars) === "★★★★★|| 5/5", starsText(staticStars));
-  const copyBtn = staticRow.children.find(c => c.className === "copyGistBtn");
-  check("static card adds the copy-gist button beside the stars", !!copyBtn);
+  check("static story card adds one copy button",
+        copyButtons(staticRow).length === 1, copyButtons(staticRow).length);
+  const storyCopy = copyTarget(staticRow, "story");
+  check("story copy button is labelled",
+        !!storyCopy && copyLabel(storyCopy) === "Link",
+        storyCopy ? copyLabel(storyCopy) : "missing");
+  await click(storyCopy);
+  check("story copy button copies the plain gist link",
+        stat.__copied[stat.__copied.length - 1] === ITEM.url,
+        stat.__copied[stat.__copied.length - 1]);
+  check("story copy button reports success",
+        storyCopy.attributes["aria-label"] === "Copied",
+        storyCopy.attributes["aria-label"]);
 
-  const staticCharacterCard = stat.card({ ...ROLE, kind: "characters", id: "abcdefabcdefabcdefabcdefabcdefab" });
+  const staticCharacterCard = stat.card({ ...ITEM, kind: "characters", id: "abcdefabcdefabcdefabcdefabcdefab" });
   check("static card hides every install button",
         staticCharacterCard.actions.installRole.hidden === true &&
         staticCharacterCard.actions.installPersona.hidden === true &&
         staticCharacterCard.actions.uninstallRole.hidden === true &&
         staticCharacterCard.actions.uninstallPersona.hidden === true);
 
-  const staticNoQuality = stat.card({ ...ROLE, quality: 0 });
+  const staticCharacterRow = staticCharacterCard.row;
+  check("static character card offers role and persona copy buttons",
+        copyButtons(staticCharacterRow).length === 2,
+        copyButtons(staticCharacterRow).length);
+  const roleCopy = copyTarget(staticCharacterRow, "role");
+  const personaCopy = copyTarget(staticCharacterRow, "persona");
+  check("character copy buttons are labelled",
+        !!roleCopy && copyLabel(roleCopy) === "Role" &&
+        !!personaCopy && copyLabel(personaCopy) === "Persona",
+        (roleCopy ? copyLabel(roleCopy) : "missing") + "/" +
+        (personaCopy ? copyLabel(personaCopy) : "missing"));
+  await click(roleCopy);
+  check("role copy button copies the `.install role` command",
+        stat.__copied[stat.__copied.length - 1] === `role ${ITEM.url}`,
+        stat.__copied[stat.__copied.length - 1]);
+  await click(personaCopy);
+  check("persona copy button copies the `.install persona` command",
+        stat.__copied[stat.__copied.length - 1] === `persona ${ITEM.url}`,
+        stat.__copied[stat.__copied.length - 1]);
+
+  const staticNoQuality = stat.card({ ...ITEM, quality: 0 });
   check("unrated static card hides the stars but keeps the copy button",
         staticNoQuality.stars.hidden === true &&
-        staticNoQuality.row.children.some(c => c.className === "copyGistBtn"));
+        copyButtons(staticNoQuality.row).length === 1);
+  const staticCharacterNoQuality = stat.card({
+    ...ITEM, kind: "characters", quality: 0
+  });
+  check("unrated static character keeps both copy buttons",
+        copyButtons(staticCharacterNoQuality.row).length === 2);
+
+  const noUrlCard = stat.card({ ...ITEM, url: "" });
+  const noUrlCopy = copyTarget(noUrlCard.row, "story");
+  await click(noUrlCopy);
+  check("a card without a gist URL reports the copy failure",
+        noUrlCopy.attributes["aria-label"] === "Copy failed - try again",
+        noUrlCopy.attributes["aria-label"]);
 }
 
 async function main() {
   const staticPath = path.join(__dirname, "..", "web", "static", "app.js");
   const sourcePath = path.join(__dirname, "..", "web", "app.js");
+  const browserPath = path.join(__dirname, "..", "web", "browser.html");
+  const browserHtml = fs.readFileSync(browserPath, "utf8");
+
+  console.log("\nweb/browser.html");
+  check("character tab remains", browserHtml.includes('id="tabCharacters"'));
+  check("story tab remains", browserHtml.includes('id="tabStories"'));
+  check("role tab removed", !browserHtml.includes('id="tabRoles"'));
+  check("persona tab removed", !browserHtml.includes('id="tabPersonas"'));
+  check("static copy labels are styled", browserHtml.includes(".copyLabel"));
 
   // The page loads web/static/app.js, which is a hand-maintained copy of
   // web/app.js. A forgotten copy would silently ship stale code, so the two

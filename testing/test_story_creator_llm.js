@@ -1,7 +1,7 @@
 /*
  * Headless test for the LLM Configuration wiring in web/story_creator.js.
  *
- * The Story Creator now carries the same server/model picker as role_maker.html
+ * The Story Creator has the shared server/model picker
  * and passes the choice to /api/ai/enhance. This runs the real page script
  * against a small DOM stub with /api/servers, /api/server_models and
  * /api/ai/enhance stubbed, then checks the pickers populate, the filter works,

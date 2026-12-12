@@ -1,19 +1,20 @@
 /* story_creator.js - Story Creator for Character.XI.
  *
- * Builds a story in the browser and publishes it as a public GitHub Gist in the
- * GOCHATAPP convention (GOCHATAPPSTORYTAG_<story>.md, character_<name>.txt,
- * <name>_thumb.md, storyelement_<name>.txt, thumb.md). Nothing is kept in
- * localStorage: the page holds the story in memory, the backend uploads new
- * images to ImgBB and writes the gist. */
+ * Builds a story in the browser and publishes it into the creator's pack gist
+ * (see system/creator_pack.py): one Story_<Slug>.md record with a frontmatter
+ * block, one Character_<Slug>.md record per cast member, and the
+ * ROLEPLAYCREATORPACKDATA.md manifest. Nothing is kept in localStorage: the page
+ * holds the story in memory, the backend uploads new images to ImgBB and adds
+ * the records to the pack. Records are immutable -- publishing the same name
+ * again adds a _2 file instead of overwriting the first one. */
 
 "use strict";
 
 const SC_IMG_SIZE = 450;
 const SC_API = {
-  save: "/api/story/save",
-  gist: "/api/story/gist",
-  install: "/api/story/install",
-  imgbb: "/api/story/imgbb",
+  save: "/api/creator_pack/story",
+  gist: "/api/creator_pack/story",
+  install: "/api/creator_pack/story/install",
   enhance: "/api/ai/enhance"
 };
 
@@ -22,6 +23,7 @@ const sc$ = id => document.getElementById(id);
 const scEl = {
   storyName: sc$("storyName"),
   storyDesc: sc$("storyDesc"),
+  storyTags: sc$("storyTags"),
   llmServer: sc$("scLlmServer"),
   llmModel: sc$("scLlmModel"),
   llmFilter: sc$("scLlmModelFilter"),
@@ -70,12 +72,16 @@ const scEl = {
 };
 
 /* The story being edited. Characters/elements have no ids: the selects use the
- * array index, which is enough for a form that is published as a whole. */
+ * array index, which is enough for a form that is published as a whole.
+ * ``storyFile`` is the published Story_<Slug>.md name, so Load/Install can pick
+ * this record out of the creator gist instead of guessing. */
 const scStory = {
   gistId: "",
   gistUrl: "",
+  storyFile: "",
   name: "",
   description: "",
+  tags: "",
   image: { url: "", meta: "" },
   characters: [],
   storyElements: []
@@ -88,7 +94,7 @@ let scUndoSnapshot = null;
 let scBusy = false;
 let SC_PROMPTS = {};
 
-/* LLM configuration (server/model picker), mirroring role_maker.html. */
+/* Shared LLM server and model picker. */
 const SC_LLM_STORE = "storyCreatorLlm";
 const SC_LLM_FALLBACK = [{ name: "main-162", url: "http://192.168.1.162:8080",
                            model: "supergemma4-26b-uncensored-fast-v2-Q4_K_M" }];
@@ -142,6 +148,7 @@ function scSetBusy(busy) {
 function scSyncForm() {
   scStory.name = (scEl.storyName.value || "").trim();
   scStory.description = (scEl.storyDesc.value || "").trim();
+  if (scEl.storyTags) scStory.tags = (scEl.storyTags.value || "").trim();
 }
 
 function scUpdateGistBadge() {
@@ -167,6 +174,7 @@ function scUpdateGistBadge() {
 function scLoadStoryIntoForm() {
   scEl.storyName.value = scStory.name || "";
   scEl.storyDesc.value = scStory.description || "";
+  if (scEl.storyTags) scEl.storyTags.value = scStory.tags || "";
   scShowImage(scEl.storyImgPreview, scEl.storyImgMeta, scStory.image);
   scRefreshCharSelects();
   scRefreshElemSelects();
@@ -570,7 +578,7 @@ async function scApplyImageBlob(blob, sourceLabel) {
   }
 }
 
-/* ================= LLM configuration (mirrors role_maker.html) ================= */
+/* ================= LLM configuration ================= */
 function scLlmChoice() {
   return {
     server: (scEl.llmServer && scEl.llmServer.value) || "",
@@ -599,6 +607,21 @@ async function scFetchJson(url, ms) {
     return await fetch(url, { cache: "no-store", signal: ctrl.signal });
   } finally {
     clearTimeout(timer);
+  }
+}
+
+async function scLoadPrompts() {
+  /* /api/llm_prompts serves the story_creator prompt files, so AI Enhance uses
+   * the same wording as the backend and picks up hand edits without a restart.
+   * Prompts are optional: a failure leaves SC_PROMPTS empty, and scEnhance then
+   * falls back to its own defaults. */
+  try {
+    const res = await fetch("/api/llm_prompts");
+    if (!res.ok) return;
+    const data = await res.json();
+    SC_PROMPTS = (data && data.story_creator) || {};
+  } catch (e) {
+    SC_PROMPTS = {};
   }
 }
 
@@ -895,12 +918,15 @@ function scStoryPayload() {
   return {
     name: scStory.name,
     description: scStory.description,
+    // Comma-separated tags -> a frontmatter list on the story record.
+    tags: scStory.tags,
     image: scStory.image,
     characters: scStory.characters.map(char => ({
       name: char.name,
       description: char.description,
       image: scNormalizeImage(char.image)
     })),
+    // The server maps these to "## Scene N: <title>" sections.
     story_elements: scStory.storyElements.map(elem => ({
       name: elem.name,
       description: elem.description,
@@ -920,7 +946,7 @@ async function scPublishStory() {
 
   scSetBusy(true);
   scEl.saveStoryBtn.textContent = "Publishing...";
-  scMessage("Uploading images and creating the gist...");
+  scMessage("Uploading images and adding the record to your creator gist...");
   try {
     const res = await fetch(SC_API.save, {
       method: "POST",
@@ -933,12 +959,14 @@ async function scPublishStory() {
     }
     scStory.gistId = data.gist_id || "";
     scStory.gistUrl = data.html_url || "";
+    scStory.storyFile = data.filename || "";
     scEl.gistInput.value = scStory.gistUrl || scStory.gistId;
     scUpdateGistBadge();
     scMessage(
-      "Published " + (data.files || []).length + " files to " +
-      (scStory.gistUrl || scStory.gistId) +
-      ". Publishing again creates a new gist.",
+      "Published " + (scStory.storyFile || "the story record") + " to " +
+      (scStory.gistUrl || scStory.gistId) + " with " +
+      (data.files || []).length + " record(s). Published records are immutable: " +
+      "publishing the same name again adds a _2 record.",
       "ok"
     );
   } catch (e) {
@@ -959,9 +987,17 @@ async function scLoadStoryGist() {
   }
 
   scSetBusy(true);
-  scMessage("Loading gist...");
+  scMessage("Loading the pack...");
   try {
-    const res = await fetch(SC_API.gist + "?gist_id=" + encodeURIComponent(raw));
+    let url = SC_API.gist + "?gist_id=" + encodeURIComponent(raw);
+    // Re-loading the gist we already published: keep the same story record
+    // instead of switching to whichever one GitHub reports as newest.
+    const sameGist = scStory.gistId &&
+      raw.toLowerCase().includes(scStory.gistId.toLowerCase());
+    if (sameGist && scStory.storyFile) {
+      url += "&filename=" + encodeURIComponent(scStory.storyFile);
+    }
+    const res = await fetch(url);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
       throw new Error((data && data.error) || ("HTTP " + res.status));
@@ -969,8 +1005,10 @@ async function scLoadStoryGist() {
     const story = data.story || {};
     scStory.gistId = data.gist_id || "";
     scStory.gistUrl = data.html_url || "";
+    scStory.storyFile = data.filename || "";
     scStory.name = story.name || "";
     scStory.description = story.description || "";
+    scStory.tags = (story.tags || []).join(", ");
     scStory.image = scNormalizeImage(story.image);
     scStory.characters = (story.characters || []).map(char => ({
       name: char.name || "",
@@ -988,8 +1026,9 @@ async function scLoadStoryGist() {
     scClearElemForm();
     scLoadStoryIntoForm();
     scMessage(
-      "Loaded " + scStory.characters.length + " character(s) and " +
-      scStory.storyElements.length + " element(s). Publishing creates a new gist.",
+      "Loaded " + (scStory.storyFile || "the story record") + " with " +
+      scStory.characters.length + " character(s) and " +
+      scStory.storyElements.length + " element(s). Publishing adds a new record.",
       "ok"
     );
   } catch (e) {
@@ -1012,7 +1051,7 @@ async function scInstallStory() {
     const res = await fetch(SC_API.install, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ gist_id: scStory.gistId })
+      body: JSON.stringify({ gist_id: scStory.gistId, filename: scStory.storyFile })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
@@ -1036,8 +1075,10 @@ function scClearForm() {
 
   scStory.gistId = "";
   scStory.gistUrl = "";
+  scStory.storyFile = "";
   scStory.name = "";
   scStory.description = "";
+  scStory.tags = "";
   scStory.image = { url: "", meta: "" };
   scStory.characters = [];
   scStory.storyElements = [];
@@ -1048,6 +1089,7 @@ function scClearForm() {
 
   scEl.storyName.value = "";
   scEl.storyDesc.value = "";
+  if (scEl.storyTags) scEl.storyTags.value = "";
   scEl.gistInput.value = "";
   scEl.charImagePrompt.value = "";
   scEl.elemImagePrompt.value = "";
@@ -1095,8 +1137,8 @@ function scInit() {
   scEl.enhanceElemBtn.addEventListener("click", () => scEnhance("element"));
   scEl.undoEnhanceBtn.addEventListener("click", scUndoEnhance);
 
-  // Load prompts from settings
-  loadStoryPrompts();
+  // Prompt text from settings/llm_prompts/story_creator/*.txt (AI Enhance).
+  scLoadPrompts();
 
   scEl.copyCharPromptBtn.addEventListener("click", () => scCopyPrompt(
     scEl.charImagePrompt,

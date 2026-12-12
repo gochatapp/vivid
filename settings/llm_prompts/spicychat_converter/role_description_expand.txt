@@ -1,9 +1,0 @@
-The role description below is only {current_words} words. Rewrite it at 400 words or more.
-
-- {role_description_rules}
-- Keep every fact, line of dialogue and personality detail already there; add depth, history, mannerisms and scene detail around them.
-
-Role Description:
-{text}
-
-Output ONLY the rewritten role description.

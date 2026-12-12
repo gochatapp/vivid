@@ -6,6 +6,22 @@ TELEGRAM_TOKENS:
 # GitHub token for gist installation (increases rate limit from 60/hr to 5000/hr)
 GITHUB_TOKEN: "your-github-token"
 
+# Creator pack publishing (Character Generator / Story Creator).
+# Every record a creator publishes goes into ONE public gist: immutable
+# Character_<Slug>.md / Story_<Slug>.md files plus the ROLEPLAYCREATORPACKDATA.md
+# manifest that marks a gist as a creator pack. Leave creator_gist_id empty --
+# the first publish creates the gist and writes the id back here.
+github:
+  # Falls back to GITHUB_TOKEN above when left empty.
+  token: ""
+  # Written by the first publish. Replacing the token with one from another
+  # account? Leave this alone: an id owned by another account is ignored and the
+  # new account gets its own pack (the id is then rewritten here).
+  creator_gist_id: ""
+  manifest_filename: "ROLEPLAYCREATORPACKDATA.md"
+  character_prefix: "Character_"
+  story_prefix: "Story_"
+
 PROVIDERS:
   - name: "local-ollama"
     type: "ollama"

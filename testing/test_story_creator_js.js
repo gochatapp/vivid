@@ -226,18 +226,25 @@ async function main() {
   check("character preview shown", el("charImgPreview").classList.contains("show"));
 
   console.log("\npublish");
+  el("storyTags").value = "sci-fi, crystal";
   nextResponse = response(200, {
-    ok: true, gist_id: GIST_ID, html_url: GIST_URL, files: ["a", "b"]
+    ok: true,
+    gist_id: GIST_ID,
+    html_url: GIST_URL,
+    filename: "Story_Crystal-Chronicles.md",
+    files: ["a", "b"]
   });
   el("saveStoryBtn").click();
   await tick();
 
   const saveReq = requests[requests.length - 1];
-  check("posts to /api/story/save", saveReq.url === "/api/story/save", saveReq.url);
+  check("posts to /api/creator_pack/story",
+        saveReq.url === "/api/creator_pack/story", saveReq.url);
   const body = JSON.parse(saveReq.options.body);
   check("payload has the story name", body.name === "Crystal Chronicles", body.name);
   check("payload has the description",
         body.description === "A crystal that remembers everything.");
+  check("payload carries the tags", body.tags === "sci-fi, crystal", body.tags);
   check("payload has one character", body.characters.length === 1,
         JSON.stringify(body.characters));
   check("payload has one element", body.story_elements.length === 1,
@@ -272,10 +279,13 @@ async function main() {
   el("installStoryBtn").click();
   await tick();
   const installReq = requests[requests.length - 1];
-  check("posts to /api/story/install", installReq.url === "/api/story/install",
-        installReq.url);
+  check("posts to /api/creator_pack/story/install",
+        installReq.url === "/api/creator_pack/story/install", installReq.url);
   check("install sends the gist id",
         JSON.parse(installReq.options.body).gist_id === GIST_ID);
+  check("install sends the story record name",
+        JSON.parse(installReq.options.body).filename === "Story_Crystal-Chronicles.md",
+        installReq.options.body);
   check("install reports success",
         el("makerMsg").textContent.includes("Installed as"), el("makerMsg").textContent);
 
@@ -284,9 +294,11 @@ async function main() {
     ok: true,
     gist_id: GIST_ID,
     html_url: GIST_URL,
+    filename: "Story_Dax-and-Ren.md",
     story: {
       name: "Dax and Ren",
       description: "Wounded after destroying a Yakuza drug lab.",
+      tags: ["crime", "hurt-comfort"],
       image: { url: "https://i.ibb.co/cover.jpg", meta: "" },
       characters: [
         { name: "dax gunnerson", description: "Ex-special forces.",
@@ -301,12 +313,14 @@ async function main() {
   el("gistInput").value = GIST_ID;
   el("loadGistBtn").click();
   await tick();
-  check("load hits /api/story/gist",
-        requests[requests.length - 1].url.indexOf("/api/story/gist?gist_id=") === 0,
+  check("load hits /api/creator_pack/story",
+        requests[requests.length - 1].url.indexOf("/api/creator_pack/story?gist_id=") === 0,
         requests[requests.length - 1].url);
   check("loaded name", el("storyName").value === "Dax and Ren", el("storyName").value);
   check("loaded description",
         el("storyDesc").value === "Wounded after destroying a Yakuza drug lab.");
+  check("loaded tags", el("storyTags").value === "crime, hurt-comfort",
+        el("storyTags").value);
   check("loaded characters", el("charList").children.length === 2,
         String(el("charList").children.length));
   check("loaded elements", el("elemList").children.length === 1,
@@ -314,7 +328,8 @@ async function main() {
   check("loaded cover preview", el("storyImgPreview").classList.contains("show"));
   check("loaded gist badge live", el("gistBadge").classList.contains("live"));
   check("load reports success",
-        el("makerMsg").textContent.includes("Loaded 2 character(s)"),
+        el("makerMsg").textContent.includes("Loaded Story_Dax-and-Ren.md") &&
+        el("makerMsg").textContent.includes("2 character(s)"),
         el("makerMsg").textContent);
 
   console.log("\nclear");

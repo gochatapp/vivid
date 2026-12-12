@@ -128,6 +128,80 @@ for d in [
     d.mkdir(parents=True, exist_ok=True)
 
 # =============================================================================
+# CREATOR PACK (one Gist per creator)
+# =============================================================================
+# A creator pack is a single public Gist holding every record a creator
+# publishes. The settings live under ``github:`` in config.yaml so they can be
+# changed in one place; the defaults below keep a config without that block
+# working, and ``creator_gist_id`` is filled in automatically on first publish.
+
+CREATOR_PACK_DEFAULTS: Dict[str, Any] = {
+    "token": "",
+    "creator_gist_id": "",
+    "manifest_filename": "ROLEPLAYCREATORPACKDATA.md",
+    "character_prefix": "Character_",
+    "story_prefix": "Story_",
+}
+
+
+def _clean_text(value: Any, fallback: str) -> str:
+    """Return a stripped string, or *fallback* when the value is empty."""
+    text = str(value or "").strip()
+    return text or fallback
+
+
+def get_creator_pack_config() -> Dict[str, Any]:
+    """Creator-pack settings from the live ``CONFIG``, merged over the defaults.
+
+    Read per call (never cached) so edits made on the /setup page take effect
+    without restarting the process.
+    """
+    block = CONFIG.get("github")
+    settings: Dict[str, Any] = dict(CREATOR_PACK_DEFAULTS)
+    if isinstance(block, dict):
+        for key in CREATOR_PACK_DEFAULTS:
+            value = block.get(key)
+            if value not in (None, ""):
+                settings[key] = value
+
+    settings["manifest_filename"] = _clean_text(
+        settings.get("manifest_filename"), CREATOR_PACK_DEFAULTS["manifest_filename"]
+    )
+    settings["character_prefix"] = _clean_text(
+        settings.get("character_prefix"), CREATOR_PACK_DEFAULTS["character_prefix"]
+    )
+    settings["story_prefix"] = _clean_text(
+        settings.get("story_prefix"), CREATOR_PACK_DEFAULTS["story_prefix"]
+    )
+    settings["creator_gist_id"] = _clean_text(settings.get("creator_gist_id"), "")
+
+    # ``github.token`` wins; otherwise fall back to the token saved on /setup.
+    token = _clean_text(settings.get("token"), "")
+    if not token:
+        token = _clean_text(CONFIG.get("GITHUB_TOKEN"), "")
+    if token == "your-github-token":
+        token = ""
+    settings["token"] = token
+    return settings
+
+
+def save_creator_gist_id(gist_id: str) -> None:
+    """Persist the creator's pack gist id under ``github.creator_gist_id``."""
+    value = str(gist_id or "").strip()
+    if not value:
+        return
+    block = CONFIG.get("github")
+    if isinstance(block, dict) and str(block.get("creator_gist_id") or "").strip() == value:
+        return
+
+    new_config = dict(CONFIG)
+    github_block = dict(new_config.get("github") or {})
+    github_block["creator_gist_id"] = value
+    new_config["github"] = github_block
+    write_config(new_config)
+
+
+# =============================================================================
 # PROVIDER INITIALIZATION
 # =============================================================================
 

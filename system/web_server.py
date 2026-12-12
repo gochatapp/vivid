@@ -27,6 +27,7 @@ from .config import (
     CONFIG_PATH,
     AI_PROVIDERS,
     STORIES_DIR,
+    get_creator_pack_config,
     get_imgbb_api_key,
     providers,
     provider_display_info,
@@ -36,6 +37,7 @@ from .config import (
     TELEGRAM_USER_ID,
     BOT_INSTANCES,
 )
+from . import creator_pack as creator_pack_api
 from .bot_instance import BotInstance
 from .providers import create_provider
 from .character_generator import generate_character_details, load_allowed_character_tags
@@ -47,42 +49,15 @@ from .character_image import (
     process_character_image,
 )
 from .chat_files import (
-    find_chat_persona_file,
     get_chat_persona_files,
     get_chat_role_files,
 )
 
-# Shared Perchance image-prompt instructions (identical for Role Maker and the
-# SpicyChat converter), re-exported here because tests and pages read them from
-# this module.
-from tools.image_prompt_rules import (
-    IMAGE_PROMPT_DETAILS,
-    IMAGE_PROMPT_RULES,
-    image_prompt_fallback,
-)
-
-# Prompt loader for externalized LLM prompts
-from .prompt_loader import (
-    get_role_maker_role_generation,
-    get_role_maker_opening_scene_enhance,
-    get_role_maker_image_prompt_fallback,
-    get_image_prompt_rules,
-    get_image_prompt_details,
-)
-
-
 # Path to web static files
 WEB_DIR = BASE_DIR / "web"
-ROLE_TEMPLATES_DIR = WEB_DIR / "role_templates"
-PERSONA_TEMPLATES_DIR = WEB_DIR / "persona_templates"
-USER_PERSONA_TEMPLATES_DIR = WEB_DIR / "user" / "persona_templates"
-
-# Ensure persona template directories exist
-PERSONA_TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-USER_PERSONA_TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 
 # --- Community store (GitHub Gist) -----------------------------------------
-# The browser at /browse reads the community role/story database published in a
+# The browser at /browse reads the community character/story database published in a
 # public gist. Fetching it server-side keeps the GitHub rate limit on the app
 # (optionally authenticated with GITHUB_TOKEN) instead of the visitor's IP.
 STORE_GIST_ID = "4f4cde4c3ff29da02a89a613e039f900"
@@ -694,287 +669,11 @@ async def api_models_query(request: Request) -> Response:
 
 
 # ============================================================
-# Role Maker API Endpoints
+# LLM and Character Generator APIs
 # ============================================================
 
-async def api_templates(request: Request) -> Response:
-    """List templates or return a single template's text."""
-    name = request.query.get("name")
-    names_only = request.query.get("names_only") == "1"
-
-    if not ROLE_TEMPLATES_DIR.exists():
-        if names_only:
-            return web.json_response({"templates": []})
-        return web.json_response({"error": "Templates directory not found"}, status=404)
-
-    if names_only:
-        templates = []
-        for f in sorted(ROLE_TEMPLATES_DIR.glob("*.txt")):
-            templates.append({"name": f.stem})
-        return web.json_response({"templates": templates})
-
-    if not name:
-        return web.json_response({"error": "Template name required"}, status=400)
-
-    template_file = ROLE_TEMPLATES_DIR / f"{name}.txt"
-    if not template_file.exists():
-        return web.json_response({"error": f"Template '{name}' not found"}, status=404)
-
-    text = template_file.read_text(encoding="utf-8")
-    return web.json_response({"text": text})
-
-
-def _sanitize_install_name(name: str) -> str:
-    """Mirror the Go ``sanitizeInstallName`` used by the persona/store APIs.
-
-    Spaces become underscores, anything outside ``[A-Za-z0-9_-]`` is dropped,
-    leading/trailing ``_`` or ``-`` are trimmed, and an empty result becomes
-    ``untitled``.
-    """
-    import re
-    name = (name or "").strip().replace(" ", "_")
-    name = re.sub(r"[^A-Za-z0-9_-]", "", name)
-    name = name.strip("_-")
-    return name or "untitled"
-
-
-_GIST_PERSONA_STEM_RE = re.compile(r"^[A-Za-z0-9_-]+![0-9a-fA-F]{16,}$")
-
-
-def _persona_file_stem(name: str) -> str:
-    """Resolve a persona name to its on-disk file stem.
-
-    Personas published online reuse the store convention ``name!<gist_id>`` so
-    they can be re-installed/uninstalled; that stem must survive sanitizing,
-    which would otherwise drop the ``!gist_id`` suffix.
-    """
-    raw = (name or "").strip()
-    if _GIST_PERSONA_STEM_RE.match(raw):
-        return raw
-    return _sanitize_install_name(name)
-
-
-async def api_personas(request: Request) -> Response:
-    """Persona Maker: list or show personas, and save one.
-
-    GET  /api/personas?name=X  -> {"name", "text", "image_desc"?}
-    GET  /api/personas         -> {"personas": [names]}
-    POST /api/personas         -> {"status": "saved", "name": stem, "gist_id"?}
-    """
-    if request.method == "GET":
-        name = request.query.get("name")
-        if name:
-            safe_name = _persona_file_stem(name)
-            persona_file = find_chat_persona_file(safe_name, CHAT_PERSONAS_DIR)
-            if persona_file is None:
-                return web.json_response(
-                    {"error": f"Persona '{name}' not found"}, status=404
-                )
-            out = {
-                "name": safe_name,
-                "text": persona_file.read_text(encoding="utf-8"),
-            }
-            image_desc_file = CHAT_PERSONAS_DIR / f"{safe_name}.image_desc"
-            if image_desc_file.exists():
-                out["image_desc"] = image_desc_file.read_text(encoding="utf-8")
-            opening_scene_file = CHAT_PERSONAS_DIR / f"{safe_name}.opening_scene"
-            if opening_scene_file.exists():
-                out["opening_scene"] = opening_scene_file.read_text(encoding="utf-8")
-            return web.json_response(out)
-
-        # List persona names, skipping image-description sidecars.
-        names = [path.stem for path in get_chat_persona_files(CHAT_PERSONAS_DIR)]
-        return web.json_response({"personas": names})
-
-    # POST -> save (always overwrites, mirroring the Go handler)
-    try:
-        data = await request.json()
-    except Exception:
-        return web.json_response({"error": "invalid JSON"}, status=400)
-
-    name = data.get("name", "") or ""
-    text = data.get("text", "") or ""
-    image_desc = data.get("image_desc", "") or ""
-    image_jpeg = data.get("image_jpeg", "") or ""
-    opening_scene = data.get("opening_scene", "") or ""
-    save_to_gist = data.get("save_to_gist", False) or False
-    generate_summary = data.get("generate_summary", False) or False
-    summary_50w = data.get("summary_50w", "") or ""
-
-    if not name:
-        return web.json_response({"error": "name required"}, status=400)
-
-    # "local", "gist" or "both". Older callers only send save_to_gist, so map
-    # that flag onto the new modality (gist=True historically also wrote a local
-    # copy, hence "both").
-    modality = str(data.get("modality") or "").strip().lower()
-    if modality not in ("local", "gist", "both"):
-        modality = "both" if save_to_gist else "local"
-
-    # A persona loaded from the store is named "base!<gist_id>"; publish under the
-    # clean base name, but keep the exact local stem for a local-only re-save.
-    raw_name = name.strip()
-    safe_name = _sanitize_install_name(re.sub(r"![0-9a-fA-F]{16,}$", "", raw_name))
-
-    # --- Publish online first, so "both" can name the local files with the id ---
-    gist_url = None
-    gist_id = None
-    if modality in ("gist", "both"):
-        if not summary_50w and generate_summary:
-            summary_50w = " ".join(text.split()[:50])
-        if summary_50w:
-            summary_50w = " ".join(summary_50w.split()[:50])
-
-        gist_files = {f"GOCHATAPPPERSONATAG_{safe_name}.txt": {"content": text}}
-        if summary_50w:
-            gist_files[f"GOCHATAPPPERSONATAG_{safe_name}_summary.txt"] = {"content": summary_50w}
-        clean_scene = opening_scene.split("\n---\n")[0].strip()
-        if clean_scene:
-            gist_files["opening_scene.md"] = {"content": clean_scene}
-
-        github_token = CONFIG.get("GITHUB_TOKEN", "").strip()
-        if github_token and github_token != "your-github-token":
-            gist_data = {
-                "description": summary_50w or "Character persona",
-                "public": True,
-                "files": gist_files,
-            }
-            headers = {
-                "Authorization": f"token {github_token}",
-                "Accept": "application/vnd.github.v3+json",
-                "User-Agent": "vivid-persona-maker",
-            }
-            try:
-                async with aiohttp.ClientSession() as session:
-                    async with session.post(
-                        "https://api.github.com/gists", json=gist_data, headers=headers,
-                        timeout=aiohttp.ClientTimeout(total=30),
-                    ) as resp:
-                        if resp.status >= 400:
-                            err_text = await resp.text()
-                            return web.json_response(
-                                {"error": f"GitHub API error: {err_text}"},
-                                status=resp.status,
-                            )
-                        result = await resp.json()
-                        gist_url = result.get("html_url", "")
-                        gist_id = result.get("id", "")
-            except Exception as e:
-                # Log but don't fail the rest of the save.
-                print(f"Gist save failed: {e}")
-                gist_url = None
-                gist_id = None
-        else:
-            print("No GitHub token configured, skipping gist save")
-
-    # Local files use the store convention "name!gistid" when we have an id, so
-    # the persona can be matched to (and removed with) its online install.
-    local_name = safe_name
-    if modality == "both" and gist_id:
-        local_name = f"{safe_name}!{gist_id}"
-    elif modality == "local" and _GIST_PERSONA_STEM_RE.match(raw_name):
-        # Re-saving a published persona locally updates its existing files.
-        local_name = raw_name
-
-    if modality in ("local", "both"):
-        CHAT_PERSONAS_DIR.mkdir(parents=True, exist_ok=True)
-        (CHAT_PERSONAS_DIR / f"{local_name}.txt").write_text(text, encoding="utf-8")
-
-        # Image description sidecar. Using ".image_desc" (instead of the Go
-        # ".image.txt") keeps it out of the bot's *.txt persona listing.
-        image_desc_file = CHAT_PERSONAS_DIR / f"{local_name}.image_desc"
-        if image_desc.strip():
-            image_desc_file.write_text(image_desc, encoding="utf-8")
-        elif image_desc_file.exists():
-            image_desc_file.unlink()
-
-        # Opening Scene sidecar (narrative only, summary after --- dropped).
-        opening_scene_file = CHAT_PERSONAS_DIR / f"{local_name}.opening_scene"
-        clean_scene = opening_scene.split("\n---\n")[0].strip()
-        if clean_scene:
-            opening_scene_file.write_text(clean_scene, encoding="utf-8")
-        elif opening_scene_file.exists():
-            opening_scene_file.unlink()
-
-        # Optional JPEG avatar supplied as base64 (page strips the data: prefix).
-        image_path = CHAT_PERSONAS_DIR / f"{local_name}.jpg"
-        if image_jpeg.strip():
-            try:
-                raw = base64.b64decode(image_jpeg.split(",")[-1])
-            except Exception:
-                return web.json_response(
-                    {"error": "invalid image_jpeg base64"}, status=400
-                )
-            image_path.write_bytes(raw)
-        elif image_path.exists():
-            image_path.unlink()
-
-    return web.json_response({
-        "status": "saved",
-        "modality": modality,
-        "name": local_name if modality in ("local", "both") else safe_name,
-        "gist_url": gist_url,
-        "gist_id": gist_id,
-        "summary_50w": summary_50w,
-    })
-
-
-def _template_names_from_dir(directory: Path) -> list:
-    """Return sorted template stems (*.txt) for a directory."""
-    if not directory.exists():
-        return []
-    return sorted(f.stem for f in directory.glob("*.txt") if f.is_file())
-
-
-def _read_template_text_from_dir(directory: Path, name: str):
-    """Read one template's text from a directory, or None if missing."""
-    path = directory / f"{_sanitize_install_name(name)}.txt"
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return None
-
-
-def _read_merged_persona_template(name: str):
-    """Merge user + builtin persona templates, like the Go helper."""
-    parts = []
-    for directory in (USER_PERSONA_TEMPLATES_DIR, PERSONA_TEMPLATES_DIR):
-        text = _read_template_text_from_dir(directory, name)
-        if text is not None:
-            parts.append(text)
-    if not parts:
-        return None
-    return "\n---\n".join(parts)
-
-
-async def api_persona_templates(request: Request) -> Response:
-    """Persona Maker: list templates or return one merged template's text."""
-    name = request.query.get("name")
-    if name:
-        text = _read_merged_persona_template(name)
-        if text is None:
-            # Templates are optional; mirror Go by returning empty text (200).
-            return web.json_response({"name": name, "text": ""})
-        return web.json_response({"name": name, "text": text})
-
-    # Merge builtin + user template names.
-    all_names = sorted(
-        set(_template_names_from_dir(PERSONA_TEMPLATES_DIR))
-        | set(_template_names_from_dir(USER_PERSONA_TEMPLATES_DIR))
-    )
-
-    if request.query.get("names_only") == "1":
-        return web.json_response({"templates": all_names})
-
-    out = []
-    for n in all_names:
-        text = _read_merged_persona_template(n)
-        if text is not None:
-            out.append({"name": n, "text": text})
-    return web.json_response({"templates": out})
-
-
 async def api_servers(request: Request) -> Response:
-    """List all configured LLM servers/providers for the role maker."""
+    """List configured LLM servers/providers for browser-based tools."""
     servers = []
     all_models = []
     default_server = None
@@ -1140,236 +839,17 @@ async def api_character_gen_image(request: Request) -> Response:
     )
 
 
-_ROLE_SECTION_RE = re.compile(r"===\s*([A-Za-z][A-Za-z ]*?)\s*===")
 
 
-def _split_role_sections(text: str) -> dict:
-    """Split a role reply into ``{section: body}`` using ``=== NAME ===`` markers.
-
-    Models do not reliably put one marker per line - they happily stream
-    ``=== ROLE === Lucifer ... === FILENAME === Lucifer_Brightstart ===`` on a
-    single line. Matching every marker wherever it appears (instead of only
-    line-anchored ones) keeps those markers out of the role text, filename,
-    image prompt and summary. Duplicate sections are concatenated.
-    """
-    text = text or ""
-    matches = list(_ROLE_SECTION_RE.finditer(text))
-    if not matches:
-        return {}
-
-    sections = {}
-    for index, match in enumerate(matches):
-        key = match.group(1).strip().lower()
-        start = match.end()
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        body = text[start:end].strip()
-        if key in sections and body:
-            sections[key] = f"{sections[key]}\n{body}".strip()
-        elif key not in sections:
-            sections[key] = body
-    return sections
 
 
-async def api_create_role_stream(request: Request) -> Response:
-    """Stream role generation via SSE using the selected LLM."""
-    try:
-        data = await request.json()
-    except Exception as e:
-        return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
-
-    template_text = data.get("template_text", "")
-    general_description = data.get("general_description", "")
-    server_url = data.get("server_url", "")
-    model = data.get("model", "")
-    image_look = data.get("image_look", "sultry")
-    output_mode = data.get("output_mode", "")
-
-    if not template_text or not general_description:
-        return web.json_response({"error": "template_text and general_description required"}, status=400)
-
-    provider = None
-    for name, prov in providers.items():
-        cfg = None
-        for pc in providers_config:
-            if pc.get("name") == name:
-                cfg = pc
-                break
-        if cfg and cfg.get("url") == server_url:
-            provider = prov
-            break
-
-    if not provider:
-        return web.json_response({"error": f"Provider for server '{server_url}' not found"}, status=400)
-
-    if output_mode == "opening_scene":
-        prompt_template = get_role_maker_opening_scene_enhance()
-        focus_filter = ""
-        if "Focus/Filter:" in general_description:
-            parts = general_description.split("Focus/Filter:", 1)
-            general_description = parts[0].strip()
-            focus_filter = "\n\nFocus/Filter: " + parts[1].strip()
-        prompt = prompt_template.format(
-            template_text="Output only the enhanced opening scene text.",
-            general_description=general_description,
-            focus_filter=focus_filter,
-        )
-    else:
-        prompt_template = get_role_maker_role_generation()
-        prompt = prompt_template.format(
-            template_text=template_text,
-            general_description=general_description,
-            image_look=image_look,
-            image_prompt_rules=get_image_prompt_rules(),
-            image_prompt_details=get_image_prompt_details(),
-        )
-
-    async def generate():
-        try:
-            yield f"data: {json.dumps({'step': 'role', 'status': 'started'})}\n\n"
-            role_text = await provider.chat(model, [{"role": "user", "content": prompt}], {"temperature": 0.8})
-            yield f"data: {json.dumps({'step': 'role', 'status': 'done', 'role': role_text})}\n\n"
-            if output_mode == "opening_scene":
-                return
-
-            sections = _split_role_sections(role_text)
-
-            role_content = sections.get("role", "").strip()
-            filename = sections.get("filename", "").strip().replace(".txt", "").replace(".jpg", "")
-            image_prompt = sections.get("image prompt", "").strip()
-            summary = sections.get("summary", "").strip()
-
-            if not role_content:
-                role_content = role_text
-            if not filename:
-                import re
-                filename = re.sub(r'[^A-Za-z0-9_-]+', '_', general_description[:50]).strip('_')
-            if not image_prompt:
-                fallback_template = get_role_maker_image_prompt_fallback()
-                image_prompt = fallback_template.format(
-                    subject=general_description[:200] or "the character",
-                    image_look=f", {image_look}" if image_look else "",
-                )
-            if not summary:
-                summary = general_description[:300]
-
-            yield f"data: {json.dumps({'step': 'filename', 'status': 'done', 'filename': f'GOCHATAPPROLETAG_{filename}.txt'})}\n\n"
-            yield f"data: {json.dumps({'step': 'image', 'status': 'done', 'image_description': image_prompt})}\n\n"
-            yield f"data: {json.dumps({'step': 'summary', 'status': 'done', 'summary': summary})}\n\n"
-
-        except Exception as e:
-            yield f"data: {json.dumps({'error': str(e)})}\n\n"
-
-    response = web.StreamResponse(
-        status=200,
-        reason='OK',
-        headers={
-            'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive',
-        }
-    )
-    await response.prepare(request)
-
-    async for chunk in generate():
-        await response.write(chunk.encode('utf-8'))
-
-    await response.write_eof()
-    return response
-
-
-async def api_spicychat_convert(request: Request) -> Response:
-    """Convert SpicyChat character text to structured role fields."""
-    try:
-        data = await request.json()
-    except Exception as e:
-        return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
-
-    spicychat_text = data.get("spicychat_text", "")
-    server_url = data.get("server_url", "")
-    model = data.get("model", "")
-    image_look = data.get("image_look", "sultry")
-    # Opt-in: the converter page asks for it, but API callers that only want
-    # the parsed fields keep the raw Greeting + Scenario unchanged.
-    enhance_opening_scene = bool(data.get("enhance_opening_scene", False))
-
-    if not spicychat_text:
-        return web.json_response({"error": "spicychat_text required"}, status=400)
-    if not server_url or not model:
-        return web.json_response({"error": "server_url and model required"}, status=400)
-
-    provider = None
-    for name, prov in providers.items():
-        cfg = None
-        for pc in providers_config:
-            if pc.get("name") == name:
-                cfg = pc
-                break
-        if cfg and cfg.get("url") == server_url:
-            provider = prov
-            break
-
-    if not provider:
-        return web.json_response({"error": f"Provider for server '{server_url}' not found"}, status=400)
-
-    # The Role Name box on the converter page is the canonical name: SpicyChat
-    # copies often keep the previous owner's name in the body after a re-title,
-    # so the box wins over both the page header and anything in the text.
-    from tools.spicychat_converter import SpicyChatConverter, SpicyChatParser, sanitize_name
-
-    request_name = sanitize_name(data.get("role_name") or "")
-
-    class ProviderWrapper:
-        """Wrap the existing provider to match the LLMClient interface."""
-        def __init__(self, provider, model):
-            self.provider = provider
-            self.model = model
-
-        async def chat(self, messages, temperature=0.7, max_tokens=2000):
-            # Convert messages format if needed
-            formatted_messages = []
-            for msg in messages:
-                formatted_messages.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
-            # Use the provider's chat method
-            options = {"temperature": temperature}
-            if max_tokens:
-                options["num_ctx"] = max_tokens
-            return await self.provider.chat(self.model, formatted_messages, options)
-
-    converter = SpicyChatConverter(ProviderWrapper(provider, model))
-
-    try:
-        result = await converter.convert(
-            spicychat_text, name=request_name, image_look=image_look,
-            enhance_opening_scene=enhance_opening_scene)
-        # The name line is chrome to the section parser, so pull it out
-        # separately when the converter could not resolve one; the page
-        # prefills its Role Name box with the result.
-        role_name = result.role_name or SpicyChatParser().extract_name(spicychat_text)
-        return web.json_response({
-            "role_name": role_name,
-            # Non-empty when the pasted body used a different name and the
-            # converted text was rewritten to the canonical one.
-            "renamed_from": result.renamed_from,
-            # Non-empty when the description invented a surname for a
-            # first-name-only character, so the page can say where it came from.
-            "completed_from": result.completed_from,
-            "opening_scene": result.opening_scene,
-            "role_description": result.role_description,
-            "role_summary_50_words": result.role_summary_50_words,
-            "perchance_image_prompt": result.perchance_image_prompt,
-        })
-    except ValueError as e:
-        return web.json_response({"error": str(e)}, status=400)
-    except Exception as e:
-        return web.json_response({"error": f"Conversion failed: {e}"}, status=500)
 
 
 async def api_imgbb_upload(request: Request) -> Response:
-    """Upload a base64 role thumbnail to ImgBB and return its public URL.
+    """Upload a base64 character thumbnail to ImgBB and return its public URL.
 
-    Role Maker's Publish button posts here. The gist it creates is public, so a
-    local ``/static`` copy would not resolve on any other install —
-    the URL has to be a real ImgBB link.
+    Character gists are public, so a local ``/static`` copy would not resolve
+    on another install; the URL has to be a real ImgBB link.
     """
     try:
         data = await request.json()
@@ -1385,38 +865,14 @@ async def api_imgbb_upload(request: Request) -> Response:
     try:
         async with aiohttp.ClientSession() as session:
             url = await _imgbb_upload_base64(
-                session, image_base64, str(data.get("name") or "role")
+                session, image_base64, str(data.get("name") or "character")
             )
     except Exception as e:
         return web.json_response({"error": str(e)}, status=502)
 
-    # ``link`` is the key role_maker.html reads (Catbox's legacy shape); ``url``
-    # is kept so anything written against the old response still works.
-    return web.json_response({"link": url, "url": url, "host": "imgbb"})
+    return web.json_response({"url": url, "host": "imgbb"})
 
 
-async def api_catbox_upload(request: Request) -> Response:
-    """Upload a base64 role thumbnail to Catbox and return its public URL."""
-    try:
-        data = await request.json()
-    except Exception as e:
-        return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
-
-    if not isinstance(data, dict):
-        return web.json_response({"error": "JSON body must be an object"}, status=400)
-    image_base64 = str(data.get("image_base64") or "").strip()
-    if not image_base64:
-        return web.json_response({"error": "image_base64 required"}, status=400)
-
-    try:
-        async with aiohttp.ClientSession() as session:
-            url = await _catbox_upload_base64(
-                session, image_base64, str(data.get("name") or "role")
-            )
-    except Exception as e:
-        return web.json_response({"error": str(e)}, status=502)
-
-    return web.json_response({"link": url, "url": url, "host": "catbox"})
 
 
 async def _catbox_upload_base64(
@@ -1452,7 +908,7 @@ async def _catbox_upload_base64(
 
 
 async def api_role_image_upload(request: Request) -> Response:
-    """Upload a role thumbnail to ImgBB or Catbox and return its public URL."""
+    """Upload a character thumbnail to ImgBB or Catbox and return its public URL."""
     try:
         payload = await request.json()
     except Exception as exc:
@@ -1483,57 +939,6 @@ async def api_role_image_upload(request: Request) -> Response:
     return web.json_response({"url": url, "host": host})
 
 
-async def api_github_gist(request: Request) -> Response:
-    """Create a GitHub gist with the role files."""
-    try:
-        data = await request.json()
-    except Exception as e:
-        return web.json_response({"error": f"Invalid JSON: {e}"}, status=400)
-
-    files = data.get("files", {})
-    description = data.get("description", "Character role")
-
-    if not files:
-        return web.json_response({"error": "No files provided"}, status=400)
-
-    github_token = CONFIG.get("GITHUB_TOKEN", "").strip()
-    if not github_token or github_token == "your-github-token":
-        return web.json_response({"error": "GitHub token not configured"}, status=400)
-
-    import aiohttp
-    gist_data = {
-        "description": description,
-        "public": True,
-        "files": {}
-    }
-    for fname, fcontent in files.items():
-        content = fcontent.get("content") if isinstance(fcontent, dict) else fcontent
-        if not isinstance(content, str):
-            return web.json_response({"error": f"Invalid content for gist file: {fname}"}, status=400)
-        gist_data["files"][fname] = {"content": content}
-
-    url = "https://api.github.com/gists"
-    headers = {
-        "Authorization": f"token {github_token}",
-        "Accept": "application/vnd.github.v3+json",
-        "User-Agent": "vivid-role-maker"
-    }
-
-    try:
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, json=gist_data, headers=headers, timeout=aiohttp.ClientTimeout(total=30)) as resp:
-                if resp.status >= 400:
-                    err_text = await resp.text()
-                    return web.json_response({"error": f"GitHub API error: {err_text}"}, status=resp.status)
-                result = await resp.json()
-                return web.json_response({
-                    "html_url": result.get("html_url", ""),
-                    "id": result.get("id", ""),
-                })
-    except Exception as e:
-        return web.json_response({"error": str(e)}, status=500)
-
-
 def _sanitize_role_name(name: str) -> str:
     """Sanitize role name for filesystem."""
     import re
@@ -1555,7 +960,7 @@ async def api_roles_save(request: Request) -> Response:
     text = data.get("text", "")
     image_png = data.get("image_png", "")
     opening_scene = data.get("opening_scene", "")
-    # Extension for the saved portrait. The Role Maker sends ".webp" for an
+    # Extension for the saved portrait. The converter sends ".webp" for an
     # animated WebP (so its frames survive) and ".jpg" for the resized still;
     # anything unexpected falls back to ".jpg".
     image_ext = str(data.get("image_ext", ".jpg") or ".jpg").lower()
@@ -1702,8 +1107,8 @@ async def api_character_gen_save_local(request: Request) -> Response:
 
 
 # --- Community store API ---------------------------------------------------
-# Backs /browse: the store database, the installed-role list and the
-# install/uninstall buttons on each role card.
+# Backs /browse: the character/story database, install targets and
+# install/uninstall buttons on character cards.
 
 def _parse_gist_id(value) -> str:
     """Extract a gist id from a plain id or any gist URL, lowercased."""
@@ -1783,15 +1188,13 @@ async def _fetch_store_db() -> dict:
 
     if not isinstance(data, dict):
         raise RuntimeError(f"{STORE_DB_FILENAME} is not a JSON object.")
-    data.setdefault("roles", [])
     data.setdefault("stories", [])
-    data.setdefault("personas", [])
     data.setdefault("characters", [])
     return data
 
 
 async def api_store(request: Request) -> Response:
-    """Serve the community store database, cached for a few minutes."""
+    """Serve the current community character/story store, cached briefly."""
     refresh = request.query.get("refresh", "").lower() in ("1", "true", "yes")
     now = time.monotonic()
     cached = _store_cache["data"]
@@ -1803,19 +1206,23 @@ async def api_store(request: Request) -> Response:
         return web.json_response(cached)
 
     try:
-        data = await _fetch_store_db()
+        data = dict(await _fetch_store_db())
     except Exception as exc:
         return web.json_response(
             {"error": f"Could not load store data: {exc}"}, status=502
         )
 
+    data.pop("roles", None)
+    data.pop("personas", None)
+    data.setdefault("stories", [])
+    data.setdefault("characters", [])
     _store_cache["data"] = data
     _store_cache["fetched_at"] = time.monotonic()
     return web.json_response(data)
 
 
 def _installed_entries() -> list[dict]:
-    """List roles, stories and personas installed from the store (name!<gist_id>)."""
+    """List installed character targets and stories (name!<gist_id>)."""
     entries = []
     if CHAT_ROLES_DIR.exists():
         for path in get_chat_role_files(CHAT_ROLES_DIR):
@@ -2180,45 +1587,30 @@ async def api_store_uninstall(request: Request) -> Response:
     return web.json_response({"ok": True, "removed": removed})
 
 
-# --- Story Creator (public gist publishing) ---------------------------------
-# /story runs web/story_creator.html. The page builds a story in the browser and
-# posts it here, and this module publishes it as a public gist in the GOCHATAPP
-# convention so any install can pick it up with /api/story/install:
+# --- Creator packs (Character Generator + Story Creator publishing) ----------
+# /character_gen and /story publish into ONE gist per creator instead of making
+# a new gist per record (see system/creator_pack.py):
 #
-#   GOCHATAPPSTORYTAG_<story>.md    story backstory -> story_context/context.txt
-#   character_<name>.txt            one file per character
-#   <name>_thumb.md                 <img src="..."> portrait for that character
-#   storyelement_<name>.txt         one file per story element
-#   thumb.md                        <img src="..."> story cover
+#   ROLEPLAYCREATORPACKDATA.md   manifest: marks the gist as a creator pack
+#   Character_<Slug>.md          one immutable character record
+#   Story_<Slug>.md              one immutable story record (+ cast links)
 #
-# Gist files are text only, so images are uploaded to ImgBB (IMGBB_API_KEY) and
-# the gist carries the public URLs.
-
-STORY_TAG_PREFIX = "GOCHATAPPSTORYTAG_"
-STORY_IMAGE_SIZE = 450
-
+# Records are never overwritten: a repeated name gets a _2, _3, ... suffix, and
+# a byte-identical record is linked instead of duplicated. Images are uploaded
+# to ImgBB (IMGBB_API_KEY) because gist files are text only; the records carry
+# the public URLs in their frontmatter.
+#
+#   POST /api/creator_pack/character      publish one character record
+#   POST /api/creator_pack/story          publish one story record (+ its cast)
+#   GET  /api/creator_pack/story          load a story record into /story
+#   POST /api/creator_pack/story/install  install a story record locally
+#
+# pychat only writes: there is no scanner and no local catalog. Indexing the
+# published packs is the job of the separate chatDB project.
 
 def _story_file_slug(value: str) -> str:
     """Sanitize a story/character/element name into a gist-safe file stem."""
     return _sanitize_role_name(str(value or ""))
-
-
-def _story_thumb_markdown(image_url: str, size: int = STORY_IMAGE_SIZE) -> str:
-    """Wrap a public image URL in the <img> markup the installers parse."""
-    safe = (
-        str(image_url or "")
-        .replace("&", "&amp;")
-        .replace('"', "&quot;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
-    return f'<img width="{size}" height="{size}" alt="image" src="{safe}" />\n'
-
-
-def _story_first_image_url(text: str) -> str:
-    """First src="..." URL inside a thumb markdown file."""
-    match = re.search(r'src="([^"]+)"', text or "")
-    return match.group(1) if match else ""
 
 
 def _story_description_text(value) -> str:
@@ -2226,6 +1618,26 @@ def _story_description_text(value) -> str:
     if isinstance(value, (list, tuple)):
         value = "\n".join(str(part) for part in value)
     return str(value or "").strip()
+
+
+SOURCE_URL_RE = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
+
+
+def _optional_source_url(value) -> str:
+    """The optional link a character was copied from, or ``""`` when not given.
+
+    The field is optional: most characters have no online source, so a blank
+    value is normal and simply means the record carries no ``source_url``.
+    Raises ``ValueError`` when something that is not an http(s) URL was pasted.
+    """
+    url = _story_description_text(value)
+    if not url:
+        return ""
+    if not SOURCE_URL_RE.match(url):
+        raise ValueError(
+            "The online URL must be a full link starting with http:// or https://."
+        )
+    return url
 
 
 def _story_unique_stem(stem: str, used: set) -> str:
@@ -2285,10 +1697,33 @@ async def _imgbb_upload_base64(
         return url
 
 
+# First characters of a base64 image payload. The Character Generator strips the
+# "data:image/...;base64," prefix before posting, so its portrait arrives as plain
+# base64 and has to be recognised before it can be mistaken for a URL.
+BASE64_IMAGE_MAGIC = (
+    "iVBORw0KGgo",  # PNG
+    "/9j/",  # JPEG
+    "R0lGOD",  # GIF
+    "UklGR",  # WEBP
+)
+BASE64_RE = re.compile(r"[A-Za-z0-9+/=\r\n]+")
+
+
+def _is_base64_image(value: str) -> bool:
+    """True when *value* is a bare base64 image blob instead of a URL."""
+    text = str(value or "").strip()
+    if not text or text.startswith("data:") or "://" in text:
+        return False
+    if text.startswith(BASE64_IMAGE_MAGIC):
+        return True
+    # Unknown format: a long, link-free base64 blob is still image data.
+    return len(text) >= 256 and BASE64_RE.fullmatch(text) is not None
+
+
 async def _story_public_image_url(
     session: aiohttp.ClientSession, image, label: str
 ) -> str:
-    """Resolve an image entry to a public URL (data URLs go up to ImgBB)."""
+    """Resolve an image entry to a public URL (image data goes up to ImgBB)."""
     if isinstance(image, str):
         image = {"url": image}
     if not isinstance(image, dict):
@@ -2296,30 +1731,11 @@ async def _story_public_image_url(
     url = str(image.get("url") or image.get("data_url") or "").strip()
     if not url:
         return ""
-    if url.startswith("data:"):
+    if url.startswith("data:") or _is_base64_image(url):
+        # Gists are text only and a base64 portrait is hundreds of KB, so the
+        # image is uploaded and the record keeps the small ImgBB link instead.
         return await _imgbb_upload_base64(session, url, label)
     return url
-
-
-async def _create_gist(gist_data: dict) -> dict:
-    """POST a new gist to GitHub and return the API JSON."""
-    github_token = str(CONFIG.get("GITHUB_TOKEN", "") or "").strip()
-    headers = {
-        "Authorization": f"token {github_token}",
-        "Accept": "application/vnd.github.v3+json",
-        "User-Agent": "Vivid-Story-Creator",
-    }
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            "https://api.github.com/gists",
-            json=gist_data,
-            headers=headers,
-            timeout=aiohttp.ClientTimeout(total=60),
-        ) as resp:
-            if resp.status >= 400:
-                detail = (await resp.text()).strip()
-                raise RuntimeError(f"GitHub API error {resp.status}: {detail[:300]}")
-            return await resp.json()
 
 
 async def _download_bytes(session: aiohttp.ClientSession, url: str) -> bytes:
@@ -2334,255 +1750,308 @@ async def _download_bytes(session: aiohttp.ClientSession, url: str) -> bytes:
         return await resp.read()
 
 
-async def api_story_save(request: Request) -> Response:
-    """Publish the Story Creator's story as a new public GitHub gist."""
+def _creator_pack_error(exc: Exception) -> Response:
+    """JSON error for a failed creator-pack call (config errors are not 5xx)."""
+    message = str(exc)
+    status = 400 if "token" in message.lower() else 502
+    return web.json_response({"ok": False, "error": message}, status=status)
+
+
+def _pack_scene_entries(payload) -> list:
+    """Story elements from the page payload (``scenes`` or ``story_elements``)."""
+    raw = payload.get("scenes")
+    if raw is None:
+        raw = payload.get("story_elements")
+    if raw is None:
+        raw = payload.get("storyElements")
+    scenes = []
+    for entry in raw or []:
+        if not isinstance(entry, dict):
+            continue
+        title = _story_description_text(entry.get("name") or entry.get("title"))
+        text = _story_description_text(entry.get("description") or entry.get("text"))
+        if not title and not text:
+            continue
+        scenes.append({
+            "name": title or f"Scene {len(scenes) + 1}",
+            "description": text,
+            "image": entry.get("image"),
+        })
+    return scenes
+
+
+def _pack_cast_entries(payload) -> list:
+    """Story characters from the page payload, in the order they were given."""
+    return [entry for entry in payload.get("characters") or [] if isinstance(entry, dict)]
+
+
+async def api_creator_pack_character(request: Request) -> Response:
+    """Publish one character as a Character_<Slug>.md record."""
     try:
         payload = await request.json()
     except Exception as exc:
         return web.json_response({"error": f"Invalid JSON: {exc}"}, status=400)
 
-    name = str(payload.get("name") or "").strip()
+    name = _story_description_text(payload.get("name"))
     if not name:
+        return web.json_response({"error": "A character name is required."}, status=400)
+
+    profile = _story_description_text(
+        payload.get("description") or payload.get("profile")
+    )
+    if not profile:
         return web.json_response(
-            {"error": "A story name is required."}, status=400
+            {"error": "A character description is required."}, status=400
         )
 
-    github_token = str(CONFIG.get("GITHUB_TOKEN", "") or "").strip()
-    if not github_token or github_token == "your-github-token":
-        return web.json_response({"error": "GitHub token not configured"}, status=400)
+    try:
+        source_url = _optional_source_url(payload.get("source_url"))
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
 
-    characters = payload.get("characters") or []
-    elements = payload.get("story_elements")
-    if elements is None:
-        elements = payload.get("storyElements")
-    elements = elements or []
-    if not isinstance(characters, list) or not isinstance(elements, list):
-        return web.json_response(
-            {"error": "characters and story_elements must be lists."}, status=400
-        )
-    characters = [entry for entry in characters if isinstance(entry, dict)]
-    elements = [entry for entry in elements if isinstance(entry, dict)]
-
-    story_slug = _story_file_slug(name)
-    description = _story_description_text(payload.get("description"))
-
-    # Upload any new (data URL) images first: a failed upload must not leave a
-    # half-published gist behind.
+    image = {
+        "url": payload.get("thumb")
+        or payload.get("image")
+        or payload.get("image_base64")
+        or ""
+    }
     async with aiohttp.ClientSession() as session:
         try:
-            story_image = await _story_public_image_url(
-                session, payload.get("image"), f"{story_slug}_thumb"
+            thumb = await _story_public_image_url(
+                session, image, f"character_{_story_file_slug(name)}"
             )
-            character_images = [
-                await _story_public_image_url(
-                    session,
-                    entry.get("image"),
-                    f"character_{_story_file_slug(entry.get('name'))}",
-                )
-                for entry in characters
-            ]
-            element_images = [
-                await _story_public_image_url(
-                    session,
-                    entry.get("image"),
-                    f"storyelement_{_story_file_slug(entry.get('name'))}",
-                )
-                for entry in elements
-            ]
         except Exception as exc:
             return web.json_response(
                 {"ok": False, "error": f"Image upload failed: {exc}"}, status=502
             )
 
-    files: dict[str, str] = {}
-    used: set[str] = set()
-
-    tag_stem = _story_unique_stem(story_slug, used)
-    files[f"{STORY_TAG_PREFIX}{tag_stem}.md"] = (
-        f"# {name}\n\n{description}\n" if description else f"# {name}\n"
-    )
-    if story_image:
-        files["thumb.md"] = _story_thumb_markdown(story_image)
-
-    for entry, image_url in zip(characters, character_images):
-        display = str(entry.get("name") or "").strip()
-        text = _story_description_text(entry.get("description"))
-        if not display or not text:
-            continue
-        stem = _story_unique_stem(_story_file_slug(display), used)
-        files[f"character_{stem}.txt"] = text + "\n"
-        if image_url:
-            files[f"{stem}_thumb.md"] = _story_thumb_markdown(image_url)
-
-    for entry, image_url in zip(elements, element_images):
-        display = str(entry.get("name") or "").strip()
-        text = _story_description_text(entry.get("description"))
-        if not display or not text:
-            continue
-        stem = _story_unique_stem(_story_file_slug(display), used)
-        files[f"storyelement_{stem}.txt"] = text + "\n"
-        if image_url:
-            files[f"{stem}_thumb.md"] = _story_thumb_markdown(image_url)
-
-    # The gist description is the Story Creator's Story Description so it shows
-    # under the gist title (the field is single-line, so collapse any breaks).
-    # Fall back to the story name when no description was entered.
-    gist_description = " ".join(description.split()) or f"Character.XI story: {name}"
-    gist_data = {
-        "description": gist_description,
-        "public": bool(payload.get("public", True)),
-        "files": {fname: {"content": content} for fname, content in files.items()},
-    }
     try:
-        result = await _create_gist(gist_data)
+        result = await creator_pack_api.publish_character(
+            name=name,
+            summary=payload.get("summary"),
+            tags=payload.get("tags"),
+            thumb=thumb,
+            source_url=source_url,
+            profile=profile,
+            image_prompt=payload.get("image_prompt") or "",
+            opening_scene=payload.get("opening_scene") or "",
+        )
+    except creator_pack_api.CreatorPackError as exc:
+        return _creator_pack_error(exc)
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     return web.json_response({
         "ok": True,
-        "gist_id": result.get("id", ""),
-        "html_url": result.get("html_url", ""),
-        "files": sorted(files),
+        "gist_id": result["gist_id"],
+        "html_url": result["html_url"],
+        "filename": result["filename"],
+        "raw_url": result.get("raw_url", ""),
+        "reused": bool(result.get("reused")),
+        "files": [result["filename"]],
+        "thumb_warning": "" if thumb else "No portrait was uploaded for this record.",
+        "record": result.get("record") or {},
     })
 
 
-async def _read_story_gist(
-    session: aiohttp.ClientSession, files: dict
-) -> dict | None:
-    """Parse a GOCHATAPP story gist into the Story Creator's story shape."""
-    tag_name = next(
-        (name for name in files if STORY_TAG_PREFIX in Path(name).name), None
-    )
-    if not tag_name:
-        return None
-
-    tag_text = await _read_gist_file(session, files[tag_name]) or ""
-    story_slug = Path(tag_name).stem.replace(STORY_TAG_PREFIX, "")
-
-    story_name = story_slug
-    description = tag_text.strip()
-    if description.startswith("# "):
-        first_line, _, rest = description.partition("\n")
-        story_name = first_line[2:].strip() or story_slug
-        description = rest.strip()
-
-    story = {
-        "name": story_name,
-        "description": description,
-        "image": {"url": "", "meta": ""},
-        "characters": [],
-        "story_elements": [],
-    }
-
-    thumb_cache: dict[str, str] = {}
-
-    async def _thumb_url(slug: str) -> str:
-        for candidate in (
-            f"{slug}_thumb.md",
-            f"character_{slug}_thumb.md",
-            f"storyelement_{slug}_thumb.md",
-        ):
-            info = files.get(candidate)
-            if info is None:
-                continue
-            if candidate not in thumb_cache:
-                text = await _read_gist_file(session, info) or ""
-                thumb_cache[candidate] = _story_first_image_url(text)
-            return thumb_cache[candidate]
-        return ""
-
-    if "thumb.md" in files:
-        text = await _read_gist_file(session, files["thumb.md"]) or ""
-        story["image"]["url"] = _story_first_image_url(text)
-
-    for name, info in files.items():
-        base = Path(name).name
-        stem = Path(base).stem
-        if base.startswith("character_") and base.endswith(".txt"):
-            slug = stem[len("character_"):]
-            text = await _read_gist_file(session, info) or ""
-            story["characters"].append({
-                "name": slug.replace("_", " "),
-                "description": text.strip(),
-                "image": {"url": await _thumb_url(slug), "meta": ""},
-            })
-        elif base.startswith("storyelement_") and base.endswith(".txt"):
-            slug = stem[len("storyelement_"):]
-            text = await _read_gist_file(session, info) or ""
-            story["story_elements"].append({
-                "name": slug.replace("_", " "),
-                "description": text.strip(),
-                "image": {"url": await _thumb_url(slug), "meta": ""},
-            })
-
-    return story
-
-
-async def api_story_gist(request: Request) -> Response:
-    """Read a story gist back into the Story Creator."""
-    gist_id = _parse_gist_id(
-        request.query.get("gist_id") or request.query.get("id")
-    )
-    if not gist_id:
-        return web.json_response(
-            {"error": "A valid gist_id is required."}, status=400
-        )
-
+async def api_creator_pack_story(request: Request) -> Response:
+    """Publish the Story Creator's story as a Story_<Slug>.md record + cast."""
     try:
-        async with aiohttp.ClientSession() as session:
-            gist = await _fetch_gist(session, gist_id)
-            files = gist.get("files") or {}
-            story = await _read_story_gist(session, files)
+        payload = await request.json()
     except Exception as exc:
-        return web.json_response({"ok": False, "error": str(exc)}, status=502)
+        return web.json_response({"error": f"Invalid JSON: {exc}"}, status=400)
 
-    if story is None:
-        return web.json_response(
-            {
-                "ok": False,
-                "error": "That gist does not contain a "
-                f"{STORY_TAG_PREFIX}* story file.",
-            },
-            status=400,
-        )
+    name = _story_description_text(payload.get("name"))
+    if not name:
+        return web.json_response({"error": "A story name is required."}, status=400)
 
-    return web.json_response({
-        "ok": True,
-        "gist_id": gist_id,
-        "html_url": f"https://gist.github.com/{gist_id}",
-        "story": story,
-    })
+    premise = _story_description_text(
+        payload.get("description") or payload.get("premise")
+    )
+    scenes = _pack_scene_entries(payload)
+    cast = _pack_cast_entries(payload)
+    story_slug = _story_file_slug(name)
 
-
-async def _install_story_gist(gist_id: str) -> dict:
-    """Download a story gist into chats_stories/stories/<name>!<gist_id>/."""
+    # Upload the new (data URL) images first: a failed upload must not leave a
+    # half-published record behind.
     async with aiohttp.ClientSession() as session:
-        gist = await _fetch_gist(session, gist_id)
-        files = gist.get("files") or {}
-
-        tag_name = next(
-            (name for name in files if STORY_TAG_PREFIX in Path(name).name), None
-        )
-        if not tag_name:
-            raise RuntimeError(
-                f"This gist does not contain a {STORY_TAG_PREFIX}* story file."
+        try:
+            thumb = await _story_public_image_url(
+                session,
+                payload.get("image") or payload.get("thumb"),
+                f"{story_slug}_thumb",
+            )
+            for entry in cast:
+                entry["thumb"] = await _story_public_image_url(
+                    session,
+                    entry.get("image"),
+                    f"character_{_story_file_slug(entry.get('name'))}",
+                )
+            for scene in scenes:
+                scene["image"] = await _story_public_image_url(
+                    session,
+                    scene.get("image"),
+                    f"scene_{_story_file_slug(scene.get('name'))}",
+                )
+        except Exception as exc:
+            return web.json_response(
+                {"ok": False, "error": f"Image upload failed: {exc}"}, status=502
             )
 
-        tag_text = await _read_gist_file(session, files[tag_name]) or ""
-        story_name = _sanitize_role_name(
-            Path(tag_name).stem.replace(STORY_TAG_PREFIX, "")
+    try:
+        result = await creator_pack_api.publish_story(
+            name=name,
+            summary=payload.get("summary"),
+            tags=payload.get("tags"),
+            thumb=thumb,
+            premise=premise,
+            scenes=scenes,
+            characters=cast,
         )
-        full_name = f"{story_name}!{gist_id}"
-        story_dir = STORIES_DIR / full_name
+    except creator_pack_api.CreatorPackError as exc:
+        return _creator_pack_error(exc)
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
-        (story_dir / "characters").mkdir(parents=True, exist_ok=True)
-        (story_dir / "storyelements").mkdir(parents=True, exist_ok=True)
-        (story_dir / "story_context").mkdir(parents=True, exist_ok=True)
-        (story_dir / "backups").mkdir(parents=True, exist_ok=True)
+    cast_files = [entry["filename"] for entry in result.get("characters") or []]
+    return web.json_response({
+        "ok": True,
+        "gist_id": result["gist_id"],
+        "html_url": result["html_url"],
+        "filename": result["filename"],
+        "story_filename": result["filename"],
+        "raw_url": result.get("raw_url", ""),
+        "reused": bool(result.get("reused")),
+        "files": [result["filename"]] + cast_files,
+        "characters": result.get("characters") or [],
+        "record": result.get("record") or {},
+    })
 
-        context_path = story_dir / "story_context" / "context.txt"
-        context_path.write_text(tag_text, encoding="utf-8")
-        saved = [f"stories/{full_name}/story_context/context.txt"]
+
+
+async def _read_story_pack(gist_id: str, filename: str = "") -> dict:
+    """Load one Story_*.md record plus its cast into the Story Creator's shape."""
+    settings = get_creator_pack_config()
+    story_prefix = settings["story_prefix"]
+    response = await creator_pack_api.fetch_gist(gist_id)
+    if int(response.get("status") or 0) != 200:
+        raise creator_pack_api.describe_error(response)
+
+    data = response.get("data") or {}
+    data = data if isinstance(data, dict) else {}
+    files = data.get("files") or {}
+    html_url = str(data.get("html_url") or f"https://gist.github.com/{gist_id}")
+
+    records = [
+        str(name) for name in files
+        if str(name).startswith(story_prefix) and str(name).lower().endswith(".md")
+    ]
+    if filename and filename in files:
+        story_file = filename
+    elif records:
+        # No filename given: the most recently published story wins.
+        story_file = max(
+            records,
+            key=lambda name: str((files.get(name) or {}).get("updated_at") or ""),
+        )
+    else:
+        raise creator_pack_api.CreatorPackError(
+            f"That gist holds no {story_prefix}*.md story record."
+        )
+
+    record = creator_pack_api.parse_story(
+        await creator_pack_api.fetch_gist_file_text(files[story_file] or {})
+    )
+
+    characters = []
+    for cast_name in record["characters"]:
+        info = files.get(cast_name)
+        if not info:
+            continue
+        cast = creator_pack_api.parse_character(
+            await creator_pack_api.fetch_gist_file_text(info)
+        )
+        characters.append({
+            "name": cast["name"] or str(cast_name),
+            "description": cast["profile"],
+            "image": {"url": cast["thumb"], "meta": ""},
+        })
+
+    scene_images = record.get("scene_images") or {}
+    story_elements = [
+        {
+            "name": scene["name"],
+            "description": scene["description"],
+            "image": {"url": scene_images.get(scene["name"], ""), "meta": ""},
+        }
+        for scene in record["scenes"]
+    ]
+
+    return {
+        "gist_id": gist_id,
+        "filename": story_file,
+        "html_url": html_url,
+        "story": {
+            "name": record["name"] or story_file.rsplit(".", 1)[0],
+            "description": record["premise"],
+            "summary": record["summary"],
+            "tags": record["tags"],
+            "image": {"url": record["thumb"], "meta": ""},
+            "characters": characters,
+            "story_elements": story_elements,
+        },
+    }
+
+
+async def api_creator_pack_story_get(request: Request) -> Response:
+    """Read a Story_*.md record back into the Story Creator."""
+    gist_id = _parse_gist_id(request.query.get("gist_id") or request.query.get("id"))
+    if not gist_id:
+        gist_id = get_creator_pack_config()["creator_gist_id"]
+    if not gist_id:
+        return web.json_response(
+            {"error": "A gist_id is required (publish a story first)."}, status=400
+        )
+
+    try:
+        result = await _read_story_pack(
+            gist_id, str(request.query.get("filename") or "").strip()
+        )
+    except creator_pack_api.CreatorPackError as exc:
+        message = str(exc)
+        status = 400 if (".md" in message and "holds no" in message) else 502
+        return web.json_response({"ok": False, "error": message}, status=status)
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    return web.json_response({
+        "ok": True,
+        "gist_id": result["gist_id"],
+        "filename": result["filename"],
+        "html_url": result["html_url"],
+        "story": result["story"],
+    })
+
+
+async def _install_story_pack(gist_id: str, filename: str = "") -> dict:
+    """Install one story record into chats_stories/stories/<name>!<gist_id>/."""
+    loaded = await _read_story_pack(gist_id, filename)
+    story = loaded["story"]
+    premise = _story_description_text(story.get("description"))
+    story_name = _sanitize_role_name(story.get("name") or "story")
+    full_name = f"{story_name}!{gist_id}"
+    story_dir = STORIES_DIR / full_name
+
+    for folder in ("characters", "storyelements", "story_context", "backups"):
+        (story_dir / folder).mkdir(parents=True, exist_ok=True)
+
+    context_text = f"# {story['name']}\n\n{premise}".strip() + "\n"
+    (story_dir / "story_context" / "context.txt").write_text(
+        context_text, encoding="utf-8"
+    )
+    saved = [f"stories/{full_name}/story_context/context.txt"]
+
+    async with aiohttp.ClientSession() as session:
 
         async def _save_image(url: str, dest: Path) -> None:
             if not url:
@@ -2594,52 +2063,36 @@ async def _install_story_gist(gist_id: str) -> dict:
                 return
             saved.append(f"stories/{full_name}/{dest.relative_to(story_dir).as_posix()}")
 
-        for name, info in files.items():
-            base = Path(name).name
-            stem = Path(base).stem
-            if base.startswith("character_") and base.endswith(".txt"):
-                slug = stem[len("character_"):]
-                text = await _read_gist_file(session, info) or ""
-                dest = story_dir / "characters" / f"{slug}.txt"
-                dest.write_text(text, encoding="utf-8")
-                saved.append(f"stories/{full_name}/characters/{dest.name}")
-                thumb = files.get(f"{slug}_thumb.md")
-                if thumb is None:
-                    thumb = files.get(f"character_{slug}_thumb.md")
-                if thumb is not None:
-                    await _save_image(
-                        _story_first_image_url(
-                            await _read_gist_file(session, thumb) or ""
-                        ),
-                        story_dir / "characters" / f"{slug}.jpg",
-                    )
-            elif base.startswith("storyelement_") and base.endswith(".txt"):
-                slug = stem[len("storyelement_"):]
-                text = await _read_gist_file(session, info) or ""
-                dest = story_dir / "storyelements" / f"{slug}.txt"
-                dest.write_text(text, encoding="utf-8")
-                saved.append(f"stories/{full_name}/storyelements/{dest.name}")
-                thumb = files.get(f"{slug}_thumb.md")
-                if thumb is not None:
-                    await _save_image(
-                        _story_first_image_url(
-                            await _read_gist_file(session, thumb) or ""
-                        ),
-                        story_dir / "storyelements" / f"{slug}.jpg",
-                    )
-            elif base.lower() == "thumb.md":
-                await _save_image(
-                    _story_first_image_url(
-                        await _read_gist_file(session, info) or ""
-                    ),
-                    story_dir / "thumb.jpg",
-                )
+        used: set[str] = set()
+        for element in story.get("story_elements") or []:
+            slug = _story_unique_stem(_story_file_slug(element.get("name")), used)
+            dest = story_dir / "storyelements" / f"{slug}.txt"
+            dest.write_text(str(element.get("description") or "") + "\n", encoding="utf-8")
+            saved.append(f"stories/{full_name}/storyelements/{dest.name}")
+            await _save_image(
+                (element.get("image") or {}).get("url") or "",
+                story_dir / "storyelements" / f"{slug}.jpg",
+            )
+
+        for character in story.get("characters") or []:
+            slug = _story_unique_stem(_story_file_slug(character.get("name")), used)
+            dest = story_dir / "characters" / f"{slug}.txt"
+            dest.write_text(str(character.get("description") or "") + "\n", encoding="utf-8")
+            saved.append(f"stories/{full_name}/characters/{dest.name}")
+            await _save_image(
+                (character.get("image") or {}).get("url") or "",
+                story_dir / "characters" / f"{slug}.jpg",
+            )
+
+        await _save_image(
+            (story.get("image") or {}).get("url") or "", story_dir / "thumb.jpg"
+        )
 
     return {"name": full_name, "story": story_name, "files": saved}
 
 
-async def api_story_install(request: Request) -> Response:
-    """Install a published story gist into chats_stories/stories/."""
+async def api_creator_pack_story_install(request: Request) -> Response:
+    """Install one published story record into chats_stories/stories/."""
     try:
         payload = await request.json()
     except Exception as exc:
@@ -2647,38 +2100,23 @@ async def api_story_install(request: Request) -> Response:
 
     gist_id = _parse_gist_id(payload.get("gist_id") or payload.get("id"))
     if not gist_id:
+        gist_id = get_creator_pack_config()["creator_gist_id"]
+    if not gist_id:
         return web.json_response(
             {"error": "A valid gist_id is required."}, status=400
         )
 
+    filename = str(payload.get("filename") or payload.get("story_file") or "").strip()
     try:
-        result = await _install_story_gist(gist_id)
+        result = await _install_story_pack(gist_id, filename)
+    except creator_pack_api.CreatorPackError as exc:
+        message = str(exc)
+        status = 400 if (".md" in message and "holds no" in message) else 502
+        return web.json_response({"ok": False, "error": message}, status=status)
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     return web.json_response({"ok": True, **result})
-
-
-async def api_story_imgbb(request: Request) -> Response:
-    """Upload one Story Creator image to ImgBB and return its public URL."""
-    try:
-        payload = await request.json()
-    except Exception as exc:
-        return web.json_response({"error": f"Invalid JSON: {exc}"}, status=400)
-
-    image_base64 = payload.get("image_base64") or payload.get("image") or ""
-    if not image_base64:
-        return web.json_response({"error": "image_base64 required"}, status=400)
-
-    try:
-        async with aiohttp.ClientSession() as session:
-            url = await _imgbb_upload_base64(
-                session, image_base64, str(payload.get("name") or "story")
-            )
-    except Exception as exc:
-        return web.json_response({"ok": False, "error": str(exc)}, status=502)
-
-    return web.json_response({"ok": True, "url": url, "link": url})
 
 
 async def api_ai_enhance(request: Request) -> Response:
@@ -2768,16 +2206,8 @@ async def api_ai_enhance(request: Request) -> Response:
 
 
 async def api_llm_prompts(request: Request) -> Response:
-    """Return all LLM prompts for frontend tools (Persona Maker, Story Creator)."""
+    """Return LLM prompts used by the Story Creator."""
     from .prompt_loader import (
-        get_persona_maker_persona_description,
-        get_persona_maker_persona_description_system,
-        get_persona_maker_persona_image_prompt,
-        get_persona_maker_persona_image_prompt_system,
-        get_persona_maker_persona_summary_50_words,
-        get_persona_maker_persona_summary_50_words_system,
-        get_persona_maker_persona_name,
-        get_persona_maker_persona_name_system,
         get_story_creator_story_description,
         get_story_creator_story_description_system,
         get_story_creator_character_description,
@@ -2791,24 +2221,6 @@ async def api_llm_prompts(request: Request) -> Response:
     )
     
     return web.json_response({
-        "persona_maker": {
-            "persona_description": {
-                "system": get_persona_maker_persona_description_system(),
-                "user": get_persona_maker_persona_description(),
-            },
-            "persona_image_prompt": {
-                "system": get_persona_maker_persona_image_prompt_system(),
-                "user": get_persona_maker_persona_image_prompt(),
-            },
-            "persona_summary_50_words": {
-                "system": get_persona_maker_persona_summary_50_words_system(),
-                "user": get_persona_maker_persona_summary_50_words(),
-            },
-            "persona_name": {
-                "system": get_persona_maker_persona_name_system(),
-                "user": get_persona_maker_persona_name(),
-            },
-        },
         "story_creator": {
             "story_description": {
                 "system": get_story_creator_story_description_system(),
@@ -2834,24 +2246,9 @@ async def api_llm_prompts(request: Request) -> Response:
     })
 
 
-async def role_maker_page(request: Request) -> Response:
-    """Serve the Role Maker page."""
-    return await _serve_page("role_maker.html")
-
-
-async def spicychat_converter_page(request: Request) -> Response:
-    """Serve the SpicyChat Converter page."""
-    return await _serve_page("spicychat_converter.html")
-
-
 async def story_creator_page(request: Request) -> Response:
     """Serve the Story Creator page (builds and publishes story gists)."""
     return await _serve_page("story_creator.html")
-
-
-async def persona_maker_page(request: Request) -> Response:
-    """Serve the Persona Maker page."""
-    return await _serve_page("persona_maker.html")
 
 
 async def character_gen_page(request: Request) -> Response:
@@ -2891,18 +2288,13 @@ def create_web_app() -> web.Application:
         app.router.add_static("/static/", path=WEB_DIR, name="static")
 
     app.router.add_get("/", index, name="index")
-    # Some pages (role_maker.html, persona_maker.html) link back with a
-    # relative "index.html"; serve the dashboard there too.
+    # Pages that link to "index.html" can return to the dashboard.
     app.router.add_get("/index.html", index, name="index_html")
     app.router.add_get("/chat", chat_page, name="chat")
     app.router.add_get("/setup", setup_page, name="setup")
     app.router.add_get("/browse", browser_page, name="browse")
     app.router.add_get("/browser", browser_page, name="browser")
     app.router.add_get("/browser_static", browser_static_page, name="browser_static")
-    app.router.add_get("/role_maker", role_maker_page, name="role_maker")
-    app.router.add_get("/role", role_maker_page, name="role")
-    app.router.add_get("/persona_maker", persona_maker_page, name="persona_maker")
-    app.router.add_get("/persona", persona_maker_page, name="persona")
     app.router.add_get("/character_gen", character_gen_page, name="character_gen")
     app.router.add_get("/story_creator", story_creator_page, name="story_creator")
     # The dashboard's Story Maker cards link to /story and /story2.
@@ -2922,29 +2314,16 @@ def create_web_app() -> web.Application:
     app.router.add_get("/api/models/{provider}", api_models)
     app.router.add_get("/api/models", api_models_query)
 
-    # Role Maker API
-    app.router.add_get("/api/templates", api_templates)
+    # Shared provider APIs and Character Generator.
     app.router.add_get("/api/servers", api_servers)
     app.router.add_get("/api/server_models", api_server_models)
     app.router.add_post("/api/character_gen_details", api_character_gen_details)
     app.router.add_get("/api/character_gen_tags", api_character_gen_tags)
     app.router.add_post("/api/character_gen_image", api_character_gen_image)
-    app.router.add_post("/api/create_role_stream", api_create_role_stream)
     app.router.add_post("/api/imgbb/upload", api_imgbb_upload)
-    app.router.add_post("/api/catbox/upload", api_catbox_upload)
     app.router.add_post("/api/roles/image_upload", api_role_image_upload)
-    app.router.add_post("/api/github/gist", api_github_gist)
     app.router.add_post("/api/roles/save", api_roles_save)
     app.router.add_post("/api/character_gen/save_local", api_character_gen_save_local)
-
-    # SpicyChat Converter API
-    app.router.add_get("/spicychat_converter", spicychat_converter_page, name="spicychat_converter")
-    app.router.add_post("/api/spicychat_convert", api_spicychat_convert)
-
-    # Persona Maker API
-    app.router.add_get("/api/personas", api_personas)
-    app.router.add_post("/api/personas", api_personas)
-    app.router.add_get("/api/persona_templates", api_persona_templates)
 
     # Community store API (backs /browse)
     app.router.add_get("/api/store", api_store)
@@ -2952,11 +2331,13 @@ def create_web_app() -> web.Application:
     app.router.add_post("/api/store/install", api_store_install)
     app.router.add_post("/api/store/uninstall", api_store_uninstall)
 
-    # Story Creator API (backs /story)
-    app.router.add_post("/api/story/save", api_story_save)
-    app.router.add_get("/api/story/gist", api_story_gist)
-    app.router.add_post("/api/story/install", api_story_install)
-    app.router.add_post("/api/story/imgbb", api_story_imgbb)
+    # Creator pack API (backs /character_gen publish and /story)
+    app.router.add_post("/api/creator_pack/character", api_creator_pack_character)
+    app.router.add_post("/api/creator_pack/story", api_creator_pack_story)
+    app.router.add_get("/api/creator_pack/story", api_creator_pack_story_get)
+    app.router.add_post(
+        "/api/creator_pack/story/install", api_creator_pack_story_install
+    )
     app.router.add_post("/api/ai/enhance", api_ai_enhance)
 
     # LLM Prompts API (for frontend tools)

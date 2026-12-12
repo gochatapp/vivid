@@ -68,7 +68,7 @@
     .gistRow>div{flex:1;min-width:240px}
     .gistLink{display:block;margin-top:12px;font-size:.85em;word-break:break-all}
 
-    /* Collapsible LLM Configuration card (mirrors role_maker.html) */
+    /* Collapsible LLM Configuration card */
     .llmCard{background:var(--panel2);border:1px solid var(--line);border-radius:var(--rad);margin-bottom:18px}
     .llmCard>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:14px 16px;cursor:pointer;font-weight:700;font-size:.9em;letter-spacing:.02em;color:var(--acc2);user-select:none}
     .llmCard>summary::-webkit-details-marker{display:none}
@@ -97,12 +97,14 @@
       <a class="btn ghost sm" href="/">&larr; Dashboard</a>
     </div>
     <p class="helpText lead">
-      Build a story, then publish it as a public GitHub Gist in the GOCHATAPP format
-      (GOCHATAPPSTORYTAG_&lt;story&gt;.md, character_*.txt, storyelement_*.txt and thumbnails).
-      Anyone who installs the gist gets the story, its characters, its elements and its images.
+      Build a story, then publish it into your creator Gist as an immutable
+      Story_&lt;Slug&gt;.md record (plus one Character_&lt;Slug&gt;.md record per cast
+      member and the ROLEPLAYCREATORPACKDATA.md manifest). Published records are never
+      overwritten; anyone who installs the record gets the story, its characters, its
+      scenes and its images.
     </p>
 
-    <!-- LLM Configuration (mirrors role_maker.html; drives AI Enhance) -->
+    <!-- LLM Configuration (drives AI Enhance) -->
     <details class="llmCard">
       <summary>
         <i class="fa-solid fa-server"></i> LLM Configuration
@@ -138,11 +140,15 @@
 
       <label for="storyName">Story Name</label>
       <input type="text" id="storyName" placeholder="e.g. The Crystal Chronicles">
-      <p class="helpText">Required. Publishes as GOCHATAPPSTORYTAG_&lt;story&gt;.md in the gist.</p>
+      <p class="helpText">Required. Publishes as Story_&lt;Slug&gt;.md in your creator gist (the name slug, e.g. Story_The-Crystal-Chronicles.md).</p>
 
       <label for="storyDesc">Story Description</label>
       <textarea id="storyDesc" placeholder="Describe the story premise, setting, tone..."></textarea>
-      <p class="helpText">Published into the gist description (shown under the gist title) and kept in the story tag file.</p>
+      <p class="helpText">Kept as the record's &quot;## Story Premise&quot; section; Story Elements become &quot;## Scene N: &lt;title&gt;&quot;.</p>
+
+      <label for="storyTags">Tags</label>
+      <input type="text" id="storyTags" placeholder="e.g. sci-fi, mystery, slow burn">
+      <p class="helpText">Optional, comma-separated. Stored in the record frontmatter; cast members inherit them.</p>
 
       <div class="btnRow">
         <button class="btn btnEnhance" id="enhanceStoryBtn" type="button">AI Enhance</button>

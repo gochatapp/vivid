@@ -12,13 +12,13 @@
     ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
     ::-webkit-scrollbar-thumb:hover { background: #475569; }
 
-    select, input[type="text"], input[type="number"], textarea {
+    select, input[type="text"], input[type="number"], input[type="url"], textarea {
       background-color: #0b1017 !important;
       border: 1px solid #1e293b !important;
       color: #f1f5f9 !important;
       transition: all 0.2s ease;
     }
-    select:focus, input[type="text"]:focus, input[type="number"]:focus, textarea:focus {
+    select:focus, input[type="text"]:focus, input[type="number"]:focus, input[type="url"]:focus, textarea:focus {
       border-color: #6366f1 !important;
       outline: none !important;
       box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2) !important;
@@ -154,6 +154,11 @@
             <button id="clearAllCharacterFieldsFromDescription" type="button" class="py-2.5 px-4 rounded-xl border border-red-900/70 bg-red-950/40 text-red-200 font-medium text-xs transition hover:bg-red-900/60">
               <i class="fa-solid fa-eraser" aria-hidden="true"></i> Clear All
             </button>
+          </div>
+          <div class="space-y-1.5 border-t border-slate-800/60 pt-3">
+            <label for="characterSourceUrl" class="field-label mb-0">Online URL <span class="text-slate-500 font-normal">(optional)</span></label>
+            <p class="text-[11px] leading-relaxed text-slate-500">If you are copying a bot/role from SpicyChat or JanitorAI, paste the URL here so we can avoid duplicates. Leave it blank for characters that you are creating yourself.</p>
+            <input id="characterSourceUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://spicychat.ai/chat/... or https://janitorai.com/characters/..." class="w-full rounded-xl px-3 py-2 text-sm" />
           </div>
         </div>
       </details>
@@ -640,7 +645,7 @@
               <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> Publish Online &amp; Local
             </button>
           </div>
-          <p class="text-xs leading-relaxed text-slate-500">Local saves require an uploaded image. Online publishing uploads it to ImgBB before creating the Gist.</p>
+          <p class="text-xs leading-relaxed text-slate-500">Local saves require an uploaded image. Online publishing uploads it to ImgBB before adding the record to your creator Gist.</p>
           <p id="publishStatus" class="text-xs leading-relaxed text-slate-400" role="status" aria-live="polite"></p>
         </div>
       </details>
@@ -868,6 +873,7 @@
     const characterSummaryInput = document.getElementById("characterSummary");
     const characterOutputInput = document.getElementById("characterOutput");
     const characterTagsInput = document.getElementById("characterTags");
+    const characterSourceUrlInput = document.getElementById("characterSourceUrl");
     const publishLocalButton = document.getElementById("publishLocalBtn");
     const publishOnlineButton = document.getElementById("publishOnlineBtn");
     const publishBothButton = document.getElementById("publishBothBtn");
@@ -1316,6 +1322,12 @@
       delete fields.lastName;
       delete fields.nickname;
       return fields;
+    }
+
+    function isValidSourceUrl(value) {
+      const url = String(value || "").trim();
+      // The online URL is optional: blank always passes.
+      return !url || /^https?:\/\/\S+$/i.test(url);
     }
 
     function validateAdultCharacterAge() {
@@ -1988,16 +2000,6 @@
       }
     });
 
-    function safeCharacterFileStem(value) {
-      return String(value || "")
-        .trim()
-        .replace(/ +/g, "_")
-        .replace(/[^A-Za-z0-9_-]/g, "")
-        .replace(/[_-]{2,}/g, "_")
-        .replace(/^[_-]+|[_-]+$/g, "")
-        .slice(0, 80) || "character";
-    }
-
     function blobToBase64(blob) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -2049,46 +2051,29 @@
     }
 
     async function publishCharacterOnline(name, description, imageBase64, includeOpeningScene) {
-      let thumbnailUrl = "";
-      let thumbnailWarning = "";
-      if (imageBase64) {
-        try {
-          const thumbnail = await postCharacterJson("/api/imgbb/upload", {
-            name,
-            image_base64: imageBase64
-          });
-          thumbnailUrl = thumbnail.link || thumbnail.url || "";
-          if (!/^https:\/\//i.test(thumbnailUrl)) {
-            throw new Error("ImgBB returned an invalid image URL.");
-          }
-        } catch (error) {
-          thumbnailWarning = "Thumbnail upload failed; the gist will be published without thumb.md. " + error.message;
-        }
-      } else {
-        thumbnailWarning = "No image was uploaded, so thumb.md was omitted.";
-      }
-
       const summary = characterSummaryInput.value.trim();
-      const files = {
-        ["GOCHATAPPCHARACTERTAG_" + safeCharacterFileStem(name) + ".md"]: { content: description },
-        "image_prompt.md": { content: document.getElementById("imagePrompt").value.trim() },
-        "tags.md": { content: characterTagsInput.value.trim() }
+      const payload = {
+        name,
+        summary,
+        // Comma-separated tag box -> a frontmatter list on the server.
+        tags: characterTagsInput.value.trim(),
+        description,
+        image_prompt: document.getElementById("imagePrompt").value.trim(),
+        opening_scene: includeOpeningScene ? openingSceneInput.value.trim() : "",
+        // Optional: the SpicyChat/JanitorAI link this character was copied from.
+        // Blank means the record simply has no source_url key.
+        source_url: characterSourceUrlInput.value.trim(),
+        image_base64: imageBase64 || ""
       };
-      if (includeOpeningScene && openingSceneInput.value.trim()) {
-        files["opening_scene.md"] = { content: openingSceneInput.value.trim() };
-      }
-      if (thumbnailUrl) {
-        files["thumb.md"] = {
-          content: '<img width="450" height="450" alt="image" src="' + thumbnailUrl + '" />'
-        };
-      }
 
-      const result = await postCharacterJson("/api/github/gist", {
-        description: summary,
-        files
-      });
-      if (!result.html_url) throw new Error("GitHub created the gist but returned no URL.");
-      return { url: result.html_url, id: result.id || "", thumbnailWarning };
+      const result = await postCharacterJson("/api/creator_pack/character", payload);
+      if (!result.html_url) throw new Error("GitHub updated the creator gist but returned no URL.");
+      return {
+        url: result.html_url,
+        id: result.gist_id || "",
+        filename: result.filename || "",
+        thumbnailWarning: result.thumb_warning || ""
+      };
     }
 
     async function publishCharacter(mode) {
@@ -2098,6 +2083,10 @@
       const description = characterOutputInput.value.trim() || buildCharacterDescription(currentCharacterFields());
       if (!name || !description) {
         setPublishStatus("Enter a Character Name and generate or enter a Character Description first.", true);
+        return;
+      }
+      if (!isValidSourceUrl(characterSourceUrlInput.value)) {
+        setPublishStatus("The Online URL must be a full link starting with http:// or https://, or left empty.", true);
         return;
       }
 
@@ -2122,7 +2111,7 @@
           ? await blobToBase64(processedImageBlob)
           : "";
         if (mode === "online" || mode === "both") {
-          showStatus("Publishing character online", "Uploading the thumbnail to ImgBB, then creating the GitHub Gist...", true);
+          showStatus("Publishing character online", "Uploading the thumbnail to ImgBB, then adding the record to your creator Gist...", true);
           onlineResult = await publishCharacterOnline(
             name,
             description,
@@ -2134,7 +2123,7 @@
 
         if (mode === "local" || mode === "both") {
           if (mode === "both" && !onlineResult.id) {
-            throw new Error("The Gist was created without an ID, so the linked local files were not saved.");
+            throw new Error("The creator Gist returned no ID, so the linked local files were not saved.");
           }
           showStatus("Saving character locally", "Writing the character Markdown and JPEG files...", true);
           localResult = await saveCharacterLocally(
@@ -2153,7 +2142,10 @@
           messages.push("Saved locally as " + contentType + ": " + files.join(" and ") + ".");
         }
         if (onlineResult) {
-          messages.push("Published online: " + onlineResult.url);
+          messages.push(
+            "Published online as " + (onlineResult.filename || "a creator record") +
+            ": " + onlineResult.url
+          );
           if (onlineResult.thumbnailWarning) messages.push(onlineResult.thumbnailWarning);
         }
         const message = messages.join(" ");

@@ -51,7 +51,8 @@ def check(name, condition, detail=""):
         print(f"  [FAIL] {name}  {detail}")
 
 
-def make_bot(history=None, mode="chat", role="Mara_Reyes"):
+def make_bot(history=None, mode="chat", role="Mara_Reyes", voice_mode=False,
+             voice_name="en-US-AvaNeural", voice_speed=1.0):
     """Minimal BotInstance stand-in with the persistence calls stubbed out."""
     bot = types.SimpleNamespace()
     bot.name = "TestBot"
@@ -68,7 +69,9 @@ def make_bot(history=None, mode="chat", role="Mara_Reyes"):
     bot.trace_mode = False
     bot.verbose_mode = False
     bot.think_mode = False
-    bot.voice_mode = False
+    bot.voice_mode = voice_mode
+    bot.voice_name = voice_name
+    bot.voice_speed = voice_speed
     bot.current_provider = "none"
     bot.current_model = "none"
     bot.last_latency = 0.0
@@ -271,6 +274,109 @@ def test_open_guards():
           str(bot.chat_history))
 
 
+def run_open_voice(bot, scene=SCENE, mp3=b"ID3opening-scene",
+                   synth_error=None, send_error=None):
+    """Runs `.open` with TTS patched and records what was spoken/sent.
+
+    Returns ``(notices, voice_calls, synth_calls)`` where ``voice_calls`` holds
+    the MP3 bytes handed to Telegram and ``synth_calls`` the arguments passed to
+    ``system.tts.synthesize_speech``.
+    """
+    notices = []
+    voice_calls = []
+    synth_calls = []
+
+    async def fake_reply_and_log(update, text, is_command=True, bot=None):
+        notices.append(text)
+
+    async def fake_reply_transient(update, context, text, delay=5):
+        notices.append(text)
+
+    async def fake_synthesize(text, voice=None, speed=None):
+        synth_calls.append({"text": text, "voice": voice, "speed": speed})
+        if synth_error is not None:
+            raise synth_error
+        return mp3
+
+    async def fake_send_voice_reply(update, mp3_bytes):
+        voice_calls.append(mp3_bytes)
+        if send_error is not None:
+            raise send_error
+
+    with mock.patch.object(handlers, "get_telegram_user_id", return_value=42), \
+            mock.patch.object(handlers, "get_bot", return_value=bot), \
+            mock.patch.object(handlers, "get_opening_scene", return_value=scene), \
+            mock.patch.object(handlers, "reply_and_log", fake_reply_and_log), \
+            mock.patch.object(handlers, "reply_transient", fake_reply_transient), \
+            mock.patch.object(handlers, "send_voice_reply", fake_send_voice_reply), \
+            mock.patch("system.tts.synthesize_speech", fake_synthesize):
+        asyncio.run(handlers.open_command(make_update(), make_context()))
+    return notices, voice_calls, synth_calls
+
+
+def test_open_speaks_the_scene_when_voice_mode_is_on():
+    print("\n.open speaks the scene when voice mode is on")
+    bot = make_bot(voice_mode=True, voice_name="en-GB-SoniaNeural", voice_speed=1.2)
+    marked_scene = "*Rain hammers* the diner window as Mara slides into the booth."
+
+    notices, voice_calls, synth_calls = run_open_voice(bot, scene=marked_scene)
+
+    check("scene was displayed as text",
+          any(marked_scene in notice for notice in notices), str(notices))
+    check("speech was synthesized once", len(synth_calls) == 1, str(synth_calls))
+    check("synthesis used the bot voice",
+          synth_calls and synth_calls[0]["voice"] == "en-GB-SoniaNeural", str(synth_calls))
+    check("synthesis used the bot speed",
+          synth_calls and synth_calls[0]["speed"] == 1.2, str(synth_calls))
+    check("markdown stripped before speaking",
+          synth_calls and synth_calls[0]["text"]
+          == "Rain hammers the diner window as Mara slides into the booth.",
+          str(synth_calls))
+    check("voice note was sent to Telegram", voice_calls == [b"ID3opening-scene"],
+          str(voice_calls))
+    check("scene still stored as an assistant turn",
+          bot.chat_history[-1].get("content") == marked_scene, str(bot.chat_history))
+
+
+def test_open_stays_silent_when_voice_mode_is_off():
+    print("\n.open stays silent when voice mode is off")
+    bot = make_bot()
+
+    notices, voice_calls, synth_calls = run_open_voice(bot)
+
+    check("no speech was synthesized", not synth_calls, str(synth_calls))
+    check("no voice note was sent", not voice_calls, str(voice_calls))
+    check("scene was still displayed", any(SCENE in notice for notice in notices),
+          str(notices))
+
+
+def test_open_survives_tts_failures():
+    print("\n.open survives TTS failures")
+    bot = make_bot(voice_mode=True)
+
+    notices, voice_calls, synth_calls = run_open_voice(
+        bot, synth_error=RuntimeError("edge-tts exploded")
+    )
+    check("synthesis was attempted", len(synth_calls) == 1, str(synth_calls))
+    check("no voice note after synthesis error", not voice_calls, str(voice_calls))
+    check("scene still displayed after synthesis error",
+          any(SCENE in notice for notice in notices), str(notices))
+    check("scene still stored after synthesis error",
+          bot.chat_history[-1].get("content") == SCENE, str(bot.chat_history))
+
+    bot = make_bot(voice_mode=True)
+    notices, voice_calls, synth_calls = run_open_voice(bot, mp3=None)
+    check("empty audio sends nothing", not voice_calls, str(voice_calls))
+
+    bot = make_bot(voice_mode=True)
+    notices, voice_calls, synth_calls = run_open_voice(
+        bot, send_error=RuntimeError("telegram rejected the voice note")
+    )
+    check("voice send error did not raise", len(synth_calls) == 1, str(synth_calls))
+    check("scene still displayed after send error",
+          any(SCENE in notice for notice in notices), str(notices))
+
+
 def main():
     test_opening_scene_reaches_the_model()
     test_system_prompt_is_left_alone()
@@ -278,6 +384,9 @@ def main():
     test_empty_history_gets_a_system_prompt()
     test_repeat_open_does_not_duplicate()
     test_open_guards()
+    test_open_speaks_the_scene_when_voice_mode_is_on()
+    test_open_stays_silent_when_voice_mode_is_off()
+    test_open_survives_tts_failures()
 
     print(f"\n=== {PASS} passed, {FAIL} failed ===")
     return FAIL == 0

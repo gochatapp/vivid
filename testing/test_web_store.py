@@ -89,7 +89,9 @@ async def run():
     async def fake_fetch_store_db():
         return {
             "roles": [{"gist_id": GIST_ID, "rolename": "store_test"}],
-            "stories": [],
+            "personas": [{"gist_id": STORY_GIST_ID, "personaname": "legacy"}],
+            "stories": [{"gist_id": STORY_GIST_ID, "storyname": "story_test"}],
+            "characters": [{"gist_id": GIST_ID, "charactername": "character_test"}],
             "tag_rank": {"SFW": 0},
         }
 
@@ -120,8 +122,29 @@ async def run():
             resp = await client.get("/api/store")
             check("status 200", resp.status == 200, f"got {resp.status}")
             data = await resp.json()
-            check("roles returned", len(data.get("roles", [])) == 1)
+            check("characters returned", len(data.get("characters", [])) == 1)
+            check("stories returned", len(data.get("stories", [])) == 1)
+            check("legacy roles omitted", "roles" not in data)
+            check("legacy personas omitted", "personas" not in data)
             check("tag_rank returned", data.get("tag_rank") == {"SFW": 0})
+
+            print("\nRemoved maker routes and browser views")
+            for path in ("/role_maker", "/persona_maker", "/role", "/persona",
+                         "/api/personas", "/api/persona_templates",
+                         "/api/templates", "/api/create_role_stream",
+                         "/api/catbox/upload"):
+                removed = await client.get(path)
+                check(path + " is gone", removed.status == 404, f"got {removed.status}")
+            browser = await client.get("/browse")
+            browser_html = await browser.text()
+            check("Characters tab remains", 'id="tabCharacters"' in browser_html)
+            check("Stories tab remains", 'id="tabStories"' in browser_html)
+            check("Roles tab removed", 'id="tabRoles"' not in browser_html)
+            check("Personas tab removed", 'id="tabPersonas"' not in browser_html)
+            prompt_response = await client.get("/api/llm_prompts")
+            prompt_data = await prompt_response.json()
+            check("Story Creator prompts remain", "story_creator" in prompt_data)
+            check("Persona Maker prompts removed", "persona_maker" not in prompt_data)
 
             resp = await client.get("/api/store")
             check("second request 200", resp.status == 200)

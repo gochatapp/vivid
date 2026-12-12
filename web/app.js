@@ -1,5 +1,5 @@
-let DATA = { roles: [], stories: [], personas: [], characters: [] };
-let mode = "roles";
+let DATA = { stories: [], characters: [] };
+let mode = "characters";
 let activeContrib = "all";
 let activeTags = [];
 const PAGE_SIZE = 20; // 5 rows x 4 cols
@@ -65,13 +65,9 @@ const URL_PARAMS = {
 };
 
 const TYPE_MAP = {
-  'role': 'roles',
   'story': 'stories',
-  'persona': 'personas',
   'character': 'characters',
-  'roles': 'roles',
   'stories': 'stories',
-  'personas': 'personas',
   'characters': 'characters'
 };
 
@@ -131,9 +127,9 @@ function applyUrlParams(params) {
 function buildUrlParams() {
   const params = new URLSearchParams();
   
-  // Type - only add if not default (roles)
-  const reverseTypeMap = { roles: 'role', stories: 'story', personas: 'persona', characters: 'character' };
-  if (mode !== 'roles') {
+  // Type - only add if not default (characters)
+  const reverseTypeMap = { stories: 'story', characters: 'character' };
+  if (mode !== 'characters') {
     params.set(URL_PARAMS.TYPE, reverseTypeMap[mode]);
   }
   
@@ -207,9 +203,7 @@ async function parseStoreResponse(res, label) {
 
 const grid = document.getElementById("grid");
 const tpl = document.getElementById("cardTpl");
-const tabRoles = document.getElementById("tabRoles");
 const tabStories = document.getElementById("tabStories");
-const tabPersonas = document.getElementById("tabPersonas");
 const tabCharacters = document.getElementById("tabCharacters");
 const contribList = document.getElementById("contribList");
 const tagOptions = document.getElementById("tagOptions");
@@ -273,6 +267,11 @@ async function load() {
         ". Ensure the backend is running and /api/store is accessible.";
     return;
   }
+  DATA = {
+    stories: Array.isArray(DATA.stories) ? DATA.stories : [],
+    characters: Array.isArray(DATA.characters) ? DATA.characters : [],
+    tag_rank: DATA.tag_rank || {}
+  };
   if (!staticBrowser) await refreshInstalled();
   syncSortOptions();
   renderContribs();
@@ -298,8 +297,7 @@ async function refreshInstalled() {
     const res = await fetch("/api/installed", { cache: "no-store" });
     if (res.ok) {
       const json = await res.json();
-      // /api/installed reports the target kind of every installed file, so the
-      // same gist can show up twice (once as a role, once as a persona).
+      // Character gists can be installed into either target, so track both.
       installedSet = new Set(
         (json.installed || [])
           .filter(x => x.kind === "role" || x.kind === "persona")
@@ -312,20 +310,18 @@ async function refreshInstalled() {
   }
 }
 
-// "Installed only" filters Roles down to what is present in chats/roles.
-// It has no meaning for Stories, Personas or Characters, so the option is
-// hidden while browsing those.
+// Character cards can be installed as either a role or persona; stories cannot.
 function syncSortOptions() {
   if (!sortSel) return;
   const opt = [...sortSel.options].find(o => o.value === "installed");
   if (!opt) return;
-  const isRoles = mode === "roles" && !staticBrowser;
-  if (!isRoles && sortOrder === "installed") {
+  const isCharacters = mode === "characters" && !staticBrowser;
+  if (!isCharacters && sortOrder === "installed") {
     sortOrder = DEFAULT_SORT;
     sortSel.value = DEFAULT_SORT;
   }
-  opt.hidden = !isRoles;
-  opt.disabled = !isRoles;
+  opt.hidden = !isCharacters;
+  opt.disabled = !isCharacters;
 }
 
 async function installRole(gistId) {
@@ -412,9 +408,7 @@ async function uninstallPersona(gistId) {
   }
 }
 
-tabRoles.onclick = () => setMode("roles");
 tabStories.onclick = () => setMode("stories");
-tabPersonas.onclick = () => setMode("personas");
 tabCharacters.onclick = () => setMode("characters");
 
 function prettyTitle(s) {
@@ -450,6 +444,42 @@ const NSFW_RATING_TAGS = new Set(["nsfw", "mature", "18+"]);
 function isNsfwTagged(r) {
   return parseTagsField(r.tags)
     .some(t => NSFW_RATING_TAGS.has(String(t).trim().toLowerCase()));
+}
+
+// Static mode has no backend, so the useful action is copying the install
+// command. A character installs as a role or as a persona, a story installs
+// with a plain `.install <link>`, so each button emits exactly what should be
+// pasted into chat.
+function staticCopyButton({ target, label, payload, title }) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "copyGistBtn";
+  btn.setAttribute("data-copy-target", target);
+  btn.setAttribute("aria-label", title);
+  btn.title = title;
+  const icon = document.createElement("i");
+  icon.className = "fa-regular fa-copy";
+  icon.setAttribute("aria-hidden", "true");
+  const text = document.createElement("span");
+  text.className = "copyLabel";
+  text.textContent = label;
+  btn.append(icon, text);
+  let resetTimer;
+  btn.onclick = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const ok = await copyToClipboard(payload || "");
+    btn.classList.toggle("copied", ok);
+    icon.className = ok ? "fa-solid fa-check" : "fa-regular fa-copy";
+    btn.setAttribute("aria-label", ok ? "Copied" : "Copy failed - try again");
+    clearTimeout(resetTimer);
+    resetTimer = setTimeout(() => {
+      btn.classList.remove("copied");
+      icon.className = "fa-regular fa-copy";
+      btn.setAttribute("aria-label", title);
+    }, 1600);
+  };
+  return btn;
 }
 
 function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url }) {
@@ -500,33 +530,34 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
       starsEl.hidden = true;
     }
     // In static mode (GitHub Pages, no detail/install backend) the thumbnail
-    // already links straight to the gist, so sharing the link is the useful
-    // action: copy the gist URL beside the star rating.
+    // already links straight to the gist, so the useful action is copying the
+    // install command next to the star rating: characters offer role and
+    // persona, stories offer the plain link.
     if (staticBrowser) {
-      const copyBtn = document.createElement("button");
-      copyBtn.type = "button";
-      copyBtn.className = "copyGistBtn";
-      copyBtn.setAttribute("aria-label", "Copy gist URL");
-      copyBtn.title = "Copy gist URL";
-      copyBtn.innerHTML = '<i class="fa-regular fa-copy" aria-hidden="true"></i>';
-      let resetTimer;
-      copyBtn.onclick = async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const ok = await copyToClipboard(url || "");
-        copyBtn.classList.toggle("copied", ok);
-        copyBtn.innerHTML = ok
-          ? '<i class="fa-solid fa-check" aria-hidden="true"></i>'
-          : '<i class="fa-regular fa-copy" aria-hidden="true"></i>';
-        copyBtn.setAttribute("aria-label", ok ? "Copied" : "Copy failed - try again");
-        clearTimeout(resetTimer);
-        resetTimer = setTimeout(() => {
-          copyBtn.classList.remove("copied");
-          copyBtn.innerHTML = '<i class="fa-regular fa-copy" aria-hidden="true"></i>';
-          copyBtn.setAttribute("aria-label", "Copy gist URL");
-        }, 1600);
-      };
-      starsRow.appendChild(copyBtn);
+      const gistUrl = String(url || "").trim();
+      if (kind === "characters") {
+        starsRow.append(
+          staticCopyButton({
+            target: "role",
+            label: "Role",
+            payload: gistUrl ? `role ${gistUrl}` : "",
+            title: "Copy the role install command"
+          }),
+          staticCopyButton({
+            target: "persona",
+            label: "Persona",
+            payload: gistUrl ? `persona ${gistUrl}` : "",
+            title: "Copy the persona install command"
+          })
+        );
+      } else {
+        starsRow.append(staticCopyButton({
+          target: "story",
+          label: "Link",
+          payload: gistUrl,
+          title: "Copy the story install link"
+        }));
+      }
     } else {
       // Non-static cards don't need the copy button. Unwrap the stars from
       // the row instead of deleting the row: `.stars` is a child of
@@ -563,13 +594,8 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
   link.href = url || (staticBrowser ? "#" : "/browse");
   link.target = "_blank";
 
-  // Install / Uninstall buttons. Roles and personas have a single install
-  // target; a character is published once but can be installed as either, so
-  // its card wires both button pairs and hides the one already installed.
-  const installTargets = kind === "characters" ? ["role", "persona"]
-    : kind === "personas" ? ["persona"]
-    : kind === "roles" ? ["role"]
-    : [];
+  // A character is published once but can be installed as either target.
+  const installTargets = kind === "characters" ? ["role", "persona"] : [];
   if (installTargets.length && !staticBrowser) {
     const installId = String(id || "");
     const status = el.querySelector(".installStatus");
@@ -673,11 +699,8 @@ function itemDate(r) {
 // whether a card's image is blurred.
 function filteredItems() {
   const byOwner = (r) => activeContrib === "all" || (r.owner || "Unknown") === activeContrib;
-  // "Installed only" is only offered for Roles, but a character can be
-  // installed as either target, so both are checked before a card is dropped.
-  const installedTarget = mode === "personas" ? "persona" : "role";
   const byInstalled = (r) => sortOrder !== "installed"
-    || isInstalledAs(installedTarget, r.gist_id || r.id)
+    || isInstalledAs("role", r.gist_id || r.id)
     || (mode === "characters" && isInstalledAs("persona", r.gist_id || r.id));
   const byRating = (r) => {
     if (sortOrder === "sfw-stars-date") return !isNsfwTagged(r);
@@ -688,25 +711,16 @@ function filteredItems() {
   const q = searchQuery.toLowerCase().trim();
   const bySearch = (r) => {
     if (!q) return true;
-    const name = r.rolename || r.storyname || r.personaname || r.charactername || r.name || r.id || "";
+    const name = r.charactername || r.storyname || r.name || r.id || "";
     const hay = [name, r.description || "",
       parseTagsField(r.tags).join(" "), r.owner || ""].join(" ").toLowerCase();
     return q.split(/\s+/).every(w => hay.includes(w));
   };
-  let list;
-  if (mode === "roles") {
-    list = DATA.roles || [];
-  } else if (mode === "stories") {
-    list = DATA.stories || [];
-  } else if (mode === "characters") {
-    list = DATA.characters || [];
-  } else {
-    list = DATA.personas || [];
-  }
+  let list = mode === "stories" ? DATA.stories : DATA.characters;
   list = list.filter(r => byOwner(r) && byInstalled(r) && byRating(r) && byTags(r) && bySearch(r));
   // Characters carry charactername, so the name-based tie-break has to read it
   // too or every character card would sort as an empty name.
-  const nameOf = (r) => r.rolename || r.storyname || r.personaname || r.charactername || r.name || r.id || "";
+  const nameOf = (r) => r.charactername || r.storyname || r.name || r.id || "";
   const byName = (a, b) => String(nameOf(a)).localeCompare(String(nameOf(b)));
   const byStars = (a, b) => (Number(b.quality) || 0) - (Number(a.quality) || 0);
   const byNewestFirst = (a, b) => itemDate(b) - itemDate(a);
@@ -722,11 +736,7 @@ function filteredItems() {
 
 function itemToCardArgs(kind, r) {
   const sfw = String(r.image_sfw || "").trim().toLowerCase();
-  if (kind === "roles") {
-    return { kind, id: String(r.gist_id || r.id || ""), title: r.rolename || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
-  } else if (kind === "personas") {
-    return { kind, id: String(r.gist_id || r.id || ""), title: r.personaname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
-  } else if (kind === "characters") {
+  if (kind === "characters") {
     return { kind, id: String(r.gist_id || r.id || ""), title: r.charactername || r.name || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
   } else {
     return { kind, id: r.id, title: r.storyname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, sfw: sfw || "unchecked", url: r.gist_url };
@@ -788,7 +798,7 @@ function render() {
     grid.appendChild(card(itemToCardArgs(mode, r)));
   });
   if (!grid.children.length) {
-    if (sortOrder === "installed") grid.innerHTML = "<p>No installed roles match the current filters.</p>";
+    if (sortOrder === "installed") grid.innerHTML = "<p>No installed characters match the current filters.</p>";
     else if (sortOrder === "sfw-stars-date" || sortOrder === "nsfw-stars-date") {
       grid.innerHTML = "<p>No results. Pick another sort option to include every card.</p>";
     } else grid.innerHTML = "<p>No results.</p>";
@@ -801,15 +811,13 @@ function render() {
 function renderContribs() {
   contribList.innerHTML = "";
   const counts = {};
-  [...(DATA.roles || []), ...(DATA.stories || []), ...(DATA.personas || []), ...(DATA.characters || [])].forEach(r => {
+  [...(DATA.stories || []), ...(DATA.characters || [])].forEach(r => {
     const o = r.owner || "Unknown";
-    counts[o] = counts[o] || { roles: 0, stories: 0, personas: 0, characters: 0 };
-    if ((DATA.roles || []).includes(r)) counts[o].roles++;
-    else if ((DATA.stories || []).includes(r)) counts[o].stories++;
-    else if ((DATA.characters || []).includes(r)) counts[o].characters++;
-    else counts[o].personas++;
+    counts[o] = counts[o] || { stories: 0, characters: 0 };
+    if ((DATA.stories || []).includes(r)) counts[o].stories++;
+    else counts[o].characters++;
   });
-  const mkRow = (owner, roles, stories, personas, characters) => {
+  const mkRow = (owner, stories, characters) => {
     const wrap = document.createElement("div");
     wrap.className = "contrib" + (activeContrib === owner ? " active" : "");
     const nameBtn = document.createElement("button");
@@ -819,30 +827,21 @@ function renderContribs() {
     wrap.appendChild(nameBtn);
     const sub = document.createElement("div");
     sub.className = "contribLinks";
-    const rBtn = document.createElement("button");
-    rBtn.className = "linklike";
-    rBtn.textContent = `Roles (${owner === "all" ? (DATA.roles || []).length : roles})`;
-    rBtn.onclick = () => { activeContrib = owner; setMode("roles"); };
     const sBtn = document.createElement("button");
     sBtn.className = "linklike";
     sBtn.textContent = `Stories (${owner === "all" ? (DATA.stories || []).length : stories})`;
     sBtn.onclick = () => { activeContrib = owner; setMode("stories"); };
-    const pBtn = document.createElement("button");
-    pBtn.className = "linklike";
-    pBtn.textContent = `Personas (${owner === "all" ? (DATA.personas || []).length : personas})`;
-    pBtn.onclick = () => { activeContrib = owner; setMode("personas"); };
     const cBtn = document.createElement("button");
     cBtn.className = "linklike";
     cBtn.textContent = `Characters (${owner === "all" ? (DATA.characters || []).length : characters})`;
     cBtn.onclick = () => { activeContrib = owner; setMode("characters"); };
-    sub.append(rBtn, document.createTextNode(" · "), sBtn, document.createTextNode(" · "), pBtn,
-      document.createTextNode(" · "), cBtn);
+    sub.append(sBtn, document.createTextNode(" · "), cBtn);
     wrap.appendChild(sub);
     contribList.appendChild(wrap);
   };
   mkRow("all");
   Object.keys(counts).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
-    .forEach(o => mkRow(o, counts[o].roles, counts[o].stories, counts[o].personas, counts[o].characters));
+    .forEach(o => mkRow(o, counts[o].stories, counts[o].characters));
 }
 
 function setMode(m) {
@@ -850,9 +849,7 @@ function setMode(m) {
   selectNewestSort();
   currentPage = 1;
   syncSortOptions();
-  tabRoles.classList.toggle("active", m === "roles");
   tabStories.classList.toggle("active", m === "stories");
-  tabPersonas.classList.toggle("active", m === "personas");
   tabCharacters.classList.toggle("active", m === "characters");
   renderContribs();
   renderTagUI();
@@ -863,7 +860,7 @@ function setMode(m) {
 
 function allTags() {
   const set = new Map();
-  [...(DATA.roles || []), ...(DATA.stories || []), ...(DATA.personas || []), ...(DATA.characters || [])].forEach(r => {
+  [...(DATA.stories || []), ...(DATA.characters || [])].forEach(r => {
     parseTagsField(r.tags).forEach(t => set.set(t, (set.get(t) || 0) + 1));
   });
   return [...set.entries()].sort((a, b) => (b[1] - a[1]) || a[0].toLowerCase().localeCompare(b[0].toLowerCase()));

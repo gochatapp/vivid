@@ -53,15 +53,18 @@ async def run():
                 assert 'data-publish-type="persona"' in page_body
                 assert 'data-publish-type="role"' in page_body
                 assert '"/api/character_gen/save_local"' in page_body
-                assert '"/api/imgbb/upload"' in page_body
-                assert '"/api/github/gist"' in page_body
-                assert "GOCHATAPPCHARACTERTAG_" in page_body
-                assert '"image_prompt.md"' in page_body
-                assert '"tags.md"' in page_body
-                assert '"opening_scene.md"' in page_body
-                assert '"thumb.md"' in page_body
-                assert '<img width="450" height="450" alt="image" src="' in page_body
-                assert page_body.index('"/api/imgbb/upload"') < page_body.index('"/api/github/gist"')
+                # Publishing goes into the creator pack now, not a fresh gist.
+                assert '"/api/creator_pack/character"' in page_body
+                assert '"/api/github/gist"' not in page_body
+                assert "GOCHATAPPCHARACTERTAG_" not in page_body
+                assert '"image_prompt.md"' not in page_body
+                assert '"tags.md"' not in page_body
+                assert '"opening_scene.md"' not in page_body
+                assert '"thumb.md"' not in page_body
+                assert "opening_scene: includeOpeningScene ? openingSceneInput.value.trim() : \"\"" in page_body
+                assert "tags: characterTagsInput.value.trim()" in page_body
+                assert "image_base64: imageBase64 || \"\"" in page_body
+                assert "result.thumb_warning" in page_body
                 assert page_body.index("onlineResult = await publishCharacterOnline") < page_body.index("localResult = await saveCharacterLocally")
                 assert 'onlineResult.id' in page_body
                 assert "gist_id: gistId" in page_body
@@ -78,11 +81,6 @@ async def run():
                 assert (personas_dir / "Ada_Lovelace.md").read_text(encoding="utf-8") == payload["character_description"]
                 assert (personas_dir / "Ada_Lovelace.jpg").read_bytes() == b"jpeg image"
                 assert not (personas_dir / "Ada_Lovelace+opening_scene.md").exists()
-
-                listed = await client.get("/api/personas")
-                assert (await listed.json())["personas"] == ["Ada_Lovelace"]
-                loaded = await client.get("/api/personas?name=Ada_Lovelace")
-                assert (await loaded.json())["text"] == payload["character_description"]
 
                 duplicate = await client.post(
                     "/api/character_gen/save_local",
@@ -117,8 +115,14 @@ async def run():
         assert [path.stem for path in get_chat_persona_files(personas_dir)] == ["Ada_Lovelace"]
         with mock.patch.object(content, "CHAT_ROLES_DIR", roles_dir), \
              mock.patch.object(content, "CHAT_PERSONAS_DIR", personas_dir):
-            assert content.get_role_content("Ada_Lovelace!12cb42f3283180898c29004e2f475bee") == payload["character_description"]
-            assert content.get_persona_content("Ada_Lovelace") == payload["character_description"]
+            role_content = content.get_role_content(
+                "Ada_Lovelace!12cb42f3283180898c29004e2f475bee"
+            )
+            persona_content = content.get_persona_content("Ada_Lovelace")
+            assert role_content.startswith("You will answer as the character described")
+            assert role_content.endswith(payload["character_description"])
+            assert persona_content.startswith("USER PERSONA - context for the user")
+            assert persona_content.endswith(payload["character_description"])
 
     print("Character Generator local publishing and Gist wiring passed.")
     return True

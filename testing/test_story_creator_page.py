@@ -51,6 +51,8 @@ async def run():
         check("model picker present", 'id="scLlmModel"' in body)
         check("model filter present", 'id="scLlmModelFilter"' in body)
         check("filter counter present", 'id="scLlmFilterCount"' in body)
+        check("tags field present", 'id="storyTags"' in body)
+        check("record format explained", "Story_&lt;Slug&gt;.md" in body)
         check("icon font loaded", "font-awesome" in body)
         # The enhance copy should point at the new card, not the Setup page.
         check("enhance help mentions the card",

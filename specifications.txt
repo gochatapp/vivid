@@ -134,3 +134,70 @@ Every LLM prompt is prefixed with a composite System Instruction:
 * Network: 60s timeouts for Telegram API.
 * Provider: Try/Except blocks for LLM calls with Telegram-side error reporting.
 * Path Safety: `exist_ok=True` on directory creation and atomic replacement on writes.
+
+11. CREATOR PACKS (ONE GIST PER CREATOR)
+----------------------------------------
+* Principle: a creator publishes into ONE Gist. Character Generator and Story
+  Creator add records to it; they never create a new gist per publish and never
+  overwrite an existing record.
+* Gist layout:
+    - `ROLEPLAYCREATORPACKDATA.md` manifest anchor: marks the gist as a creator
+      pack and lists every record (counts + filenames). Only gists holding this
+      file are indexed.
+    - `Character_<Slug>.md`: one immutable character record.
+    - `Story_<Slug>.md`: one immutable story record.
+* Record format: YAML frontmatter + Markdown body.
+    - Character: `type`, `name`, `slug`, `summary`, `tags`, `thumb`,
+      `creator_gist`, `published_at`; body sections `## Character Profile`,
+      `## Image Prompt`, `## Opening Scene`.
+    - Story: `type`, `name`, `slug`, `summary`, `tags`, `thumb`, `characters`
+      (record filenames), optional `scene_images` (scene title -> URL),
+      `creator_gist`, `published_at`; body sections `## Story Premise` then
+      `## Scene N: <Title>` per story element.
+* Immutability: a name that is already taken gets `_2`, `_3`, ... A
+  byte-identical record is linked instead of duplicated, so re-publishing an
+  unchanged record does not litter the gist.
+* Publisher (`system/creator_pack.py`):
+    - `ensure_creator_gist()` GETs `github.creator_gist_id`; on the first publish
+      (or after the gist was deleted) it POSTs a manifest-only gist and writes
+      the new id back to `config.yaml`.
+    - GitHub is always read before anything is written: when the configured gist
+      answers 404 (or no id is stored yet) the account's gist list
+      (`GET /gists?per_page=100`) is searched for a gist holding the manifest, and
+      a readable one is adopted instead of creating a second pack. A freshly
+      created pack is read back before use.
+    - A gist that the account still lists but answers 404 for is *hidden* (GitHub
+      does that to auto-flagged gists); publishing into it is impossible, so the
+      call fails with an explanation instead of creating one empty pack per
+      attempt.
+    - A stored id that belongs to another account (kept after the token was
+      replaced) is ignored: only the token's own gist is published into, so
+      switching accounts adopts or creates that account's pack and saves its id.
+    - Records and the manifest are added with a single `PATCH /gists/{id}`, so a
+      publish either lands completely or not at all.
+    - GitHub's two hard limits (300 files per gist, 1 MB per file) are checked
+      before the request and reported as clear errors.
+    - Images are uploaded to ImgBB (`IMGBB_API_KEY`) because gist files are text
+      only; the records carry the public URLs. Base64 image data is uploaded even
+      when it arrives without its `data:` prefix (the Character Generator strips
+      it), and a record field that is not an `http(s)://` link is dropped instead
+      of being written, so no record can ever hold a raw image blob.
+* pychat only writes: no background task, no local index and no GitHub polling.
+  A publish is one read of the pack plus one `PATCH`. Discovering and indexing
+  published packs belongs to the separate `chatDB` project
+  (`C:/dev/vivid/chatDB/scan_data.py`), which finds creator packs through the
+  `filename:ROLEPLAYCREATORPACKDATA.md` code search and reads the records
+  itself.
+* Web API: `POST /api/creator_pack/character`, `POST /api/creator_pack/story`,
+  `GET /api/creator_pack/story` (load a record into /story),
+  `POST /api/creator_pack/story/install` (install into
+  `chats_stories/stories/<name>!<gist_id>/` with `story_context/context.txt`,
+  `characters/`, `storyelements/`, `thumb.jpg`).
+* Configuration (`config.yaml` -> `github:`): `token` (falls back to
+  `GITHUB_TOKEN`), `creator_gist_id` (written on first publish),
+  `manifest_filename`, `character_prefix`, `story_prefix`.
+* Known limitations:
+    - Records are immutable by design: editing a published character or story
+      means publishing a new record (`_2`), not updating the old one.
+    - The 300-file / 1 MB gist limits are per creator, not per record.
+
