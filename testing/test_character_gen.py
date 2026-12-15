@@ -15,15 +15,21 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import system.web_server as ws  # noqa: E402
-from system.character_generator import CHARACTER_DETAILS_SCHEMA  # noqa: E402
+from system.character_generator import (  # noqa: E402
+    CHARACTER_DETAILS_SCHEMA,
+    load_allowed_character_tag_categories,
+    load_allowed_character_tags,
+)
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 
 class FakeProvider:
     def __init__(self):
         self.response = (
-            '{"firstName":"Nia","age":29,"gender":["Female","Unknown"],'
-            '"eyeColor":"Violet","heightUnit":"metric","heightCm":171,'
+            '{"firstName":"Nia","lastName":"Okafor","species":"Nigerian",'
+            '"age":29,"gender":["Female","Unknown"],"build":["Athletic"],'
+            '"eyeColor":"Brown","hairColor":"Black",'
+            '"hairStyle":"Short natural curls","heightUnit":"metric","heightCm":171,'
             '"temperament":["Sarcastic & teasing","Warm & empathetic",'
             '"Cold & analytical","Shy & reserved"],'
             '"relationshipPace":"Fast"}'
@@ -39,6 +45,12 @@ class FakeProvider:
 
 
 async def run():
+    tag_categories = load_allowed_character_tag_categories()
+    assert sum(len(tags) for tags in tag_categories.values()) == len(
+        load_allowed_character_tags()
+    ) + 4
+    assert sum("Historical" in tags for tags in tag_categories.values()) == 2
+
     provider = FakeProvider()
     server_config = {
         "name": "character-test",
@@ -87,11 +99,11 @@ async def run():
             assert "Species / Nationality / Ethnicity" in page_body
             assert 'id="species" type="text" placeholder="Romulan, Japanese, Canadian, American, Spanish..."' in page_body
             assert 'id="species" type="text" value="Human"' not in page_body
-            assert "standing, viewed from the waist up" in page_body
+            assert "framing the character from mid-thigh up" in page_body
             assert "quality terms such as 4K" in page_body
             assert page_body.count('log_context: "character_gen"') == 2
             assert "/api/character_gen_details" in page_body
-            assert "exactly 10 distinct" in page_body
+            assert "Choose this many distinct labels per category" in page_body
             assert "Do not use personality traits, physical traits, city names, occupations" in page_body
             assert 'log_label: logLabel' in page_body
             assert '"summary"' in page_body
@@ -99,8 +111,9 @@ async def run():
             assert '"tags"' in page_body
             assert "Return only the summary as plain text, with no JSON" in page_body
             assert "Return only the image prompt as plain text, with no JSON" in page_body
-            assert "Return only a JSON object with a tags array of exactly 10 distinct allowed strings." in page_body
-            assert "parseGeneratedCharacterTags(tagResponse, allowedTags)" in page_body
+            assert "Return only a JSON object with exactly the keys genre, setting, themes, and relationship" in page_body
+            assert "parseGeneratedCharacterTags(tagResponse, tagCategories, tagQuotas)" in page_body
+            assert "buildCharacterTags(characterFields, generatedTags)" in page_body
             assert "/api/character_gen_tags" in page_body
             assert "allowed tag list" in page_body
             assert page_body.count('data-enhance-field="') == 3
@@ -111,17 +124,38 @@ async def run():
             assert 'id="resetOpeningSceneBtn"' in page_body
             assert 'id="undoOpeningSceneBtn"' in page_body
             assert 'id="openingSceneCharacterReference" class="text-amber-300">{{char}}</code>' in page_body
+            assert "320–450 words" not in page_body
             assert "function updateOpeningSceneCharacterReference()" in page_body
             assert "openingSceneCharacterReference.textContent = firstName || \"{{char}}\"" in page_body
             assert '["firstName", "age", "gender", "species"]' in page_body
             assert "function openingSceneCharacterContext()" in page_body
+            assert "function characterPronouns(fields)" in page_body
+            assert "function baseVerbForm(word)" in page_body
+            assert "function fixSubjectVerbAgreement(rest)" in page_body
+            assert "function convertCharacterPlaceholders(text, fields)" in page_body
+            assert "function normalizeOpeningScenePlaceholders()" in page_body
+            assert 'openingSceneInput.addEventListener("paste"' in page_body
+            assert "convertCharacterPlaceholders(data.text.trim(), currentCharacterFields())" in page_body
             opening_prompt_start = page_body.index("const systemPrompt = isOpeningScene")
             opening_prompt_end = page_body.index(
                 'const response = await fetch("/api/ai/enhance"',
                 opening_prompt_start,
             )
             opening_prompt = page_body[opening_prompt_start:opening_prompt_end]
-            assert "Polish CURRENT SCENE only." in opening_prompt
+            assert "Write or embellish an immersive, roleplay-ready OPENING SCENE." in opening_prompt
+            assert "strictly 320–450 words" not in opening_prompt
+            assert "**PLACEHOLDERS (SpicyChat / JanitorAI imports):**" in opening_prompt
+            assert "Replace every {{user}} with second person" in opening_prompt
+            assert "Dialogue spoken by the character is first person" in opening_prompt
+            assert "Never output the literal tokens {{user}} or {{char}}" in opening_prompt
+            assert "Fix subject-verb agreement after the replacement" in opening_prompt
+            assert "'{{user}} just nods' becomes 'you just nod'" in opening_prompt
+            assert "Never control the user's dialogue or internal thoughts." in opening_prompt
+            assert "Setting & Atmosphere (Paragraph 1)" in opening_prompt
+            assert "The Hook (Final Paragraph)" in opening_prompt
+            assert "Use 3 to 4 distinct paragraphs" in opening_prompt
+            assert "Write in third-person present tense. Return ONLY the final scene text." in opening_prompt
+            assert "wordCount < 320" not in page_body
             opening_request_start = opening_prompt.index("const requestPrompt = isOpeningScene")
             opening_request_end = opening_prompt.index(
                 ": JSON.stringify({",
@@ -150,6 +184,34 @@ async def run():
             assert "SFW" in tags_data["tags"]
             assert "Female Lead" in tags_data["tags"]
             assert len(tags_data["tags"]) == len(set(tag.casefold() for tag in tags_data["tags"]))
+            assert set(tags_data["categories"]) == {
+                "content_rating",
+                "lead_character",
+                "genre",
+                "relationship",
+                "setting",
+                "themes",
+            }
+            assert tags_data["categories"]["content_rating"] == ["SFW", "NSFW", "Mature", "18+"]
+            assert tags_data["categories"]["lead_character"] == [
+                "Female Lead",
+                "Male Lead",
+                "Nonbinary Lead",
+            ]
+            assert len(tags_data["categories"]["genre"]) == 18
+            assert len(tags_data["categories"]["relationship"]) == 24
+            assert len(tags_data["categories"]["setting"]) == 40
+            assert len(tags_data["categories"]["themes"]) == 54
+            assert "Historical" in tags_data["categories"]["genre"]
+            assert "Historical" in tags_data["categories"]["setting"]
+            assert "Found Family" in tags_data["categories"]["relationship"]
+            assert "Found Family" in tags_data["categories"]["themes"]
+            assert tags_data["quotas"] == {
+                "genre": 2,
+                "setting": 3,
+                "themes": 2,
+                "relationship": 1,
+            }
 
             response = await client.post("/api/character_gen_details", json={
                 "server": server_config["url"],
@@ -162,11 +224,14 @@ async def run():
             fields = data["fields"]
             assert set(fields) == set(CHARACTER_DETAILS_SCHEMA)
             assert fields["firstName"] == "Nia"
-            assert fields["lastName"] == ""
-            assert fields["species"] == ""
+            assert fields["lastName"] == "Okafor"
+            assert fields["species"] == "Nigerian"
             assert fields["age"] == 29
             assert fields["gender"] == ["Female"]
-            assert fields["eyeColor"] == ""
+            assert fields["build"] == ["Athletic"]
+            assert fields["eyeColor"] == "Brown"
+            assert fields["hairColor"] == "Black"
+            assert fields["hairStyle"] == "Short natural curls"
             assert fields["heightCm"] == 171
             assert fields["temperament"] == [
                 "Sarcastic & teasing",
@@ -180,6 +245,8 @@ async def run():
             assert "Fiercely loyal" in messages[0]["content"]
             assert "do not use the generic value 'Human'" in messages[0]["content"]
             assert "Japanese, Canadian, American, or Spanish" in messages[0]["content"]
+            assert "do not leave these fields blank" in messages[0]["content"]
+            assert "lastName, species, eyeColor or otherEyeColor, hairColor, hairStyle, and build" in messages[0]["content"]
             assert '"startingIdea": "A kind city watch captain."' in messages[1]["content"]
             assert '"firstName": "ExistingName"' in messages[1]["content"]
             assert options["temperature"] == 0.3

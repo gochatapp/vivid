@@ -62,6 +62,10 @@ h1 { margin: 0; font-size: 22px; }
 .tags .pill:not(:last-child)::after { content: ", "; }
 .tags .pill:hover { color: #8fb0ff; text-decoration: underline; }
 .tags .pill.on { background: none; border: none; color: #8fb0ff; font-weight: 700; text-decoration: underline; }
+/* NSFW rating tags stand out in red */
+.tags .pill.nsfw { color: #ff6b6b; font-weight: 700; }
+.tags .pill.nsfw:hover { color: #ff8787; text-decoration: underline; }
+.tags .pill.nsfw.on { color: #ff6b6b; font-weight: 700; text-decoration: underline; }
 .sideDiv { border: none; border-top: 1px solid #3a4353; margin: 12px 0; }
 #contribList { display: flex; flex-direction: column; gap: 0; }
 .contrib { padding: 5px 2px; border: none; border-bottom: 1px solid #2a3240; }
@@ -77,7 +81,7 @@ h1 { margin: 0; font-size: 22px; }
 .card { background: #1a1f27; border: 1px solid #3a4353; border-radius: 12px; padding: 16px; text-align: center; }
 .card a { text-decoration: none; color: inherit; }
 .card img.thumb { width: 250px; height: 250px; display: block; margin: 0 auto; background: #0c0f14; object-fit: cover; border: 1px solid #3a4353; border-radius: 8px; }
-.card img.thumb.is-blurred, #detailImg.is-blurred { filter: blur(6px) saturate(.85); }
+
 .body { padding: 12px 4px 4px; }
 .name { margin: 10px 0 6px; font-size: 19px; border: none; padding: 0; background: none; line-height: 1.35; }
 .stars { font-size: 15px; letter-spacing: 2px; margin: 0 0 4px; line-height: 1.3; }

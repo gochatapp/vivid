@@ -27,6 +27,9 @@ from .config import (
     CONTEXT_DIR,
     ROLE_IMAGES_DIR,
     CONTEXT_LIMIT,
+    MIN_CONTEXT_TOKENS,
+    DEFAULT_CONTEXT_TOKENS,
+    clamp_context_tokens,
     TELEGRAM_MESSAGE_LIMIT,
     GENERATION_OPTIONS,
     AI_PROVIDERS,
@@ -103,9 +106,8 @@ def get_bot_status_dict(bot: 'BotInstance') -> Dict[str, Any]:
         "active_story": bot.active_story,
         "active_characters": bot.active_characters,
         "active_scenes": bot.active_scenes,
-        "context_limit": bot.context_limit,
         "response_length": bot.response_length,
-        "num_ctx": bot.generation_options.get("num_ctx", 4096),
+        "num_ctx": bot.generation_options.get("num_ctx", DEFAULT_CONTEXT_TOKENS),
         "temperature": bot.generation_options.get("temperature", 0.8),
         "top_p": bot.generation_options.get("top_p", 0.9),
         "repeat_penalty": bot.generation_options.get("repeat_penalty", 1.2),
@@ -139,19 +141,25 @@ def apply_status_dict(bot: 'BotInstance', data: Dict[str, Any]):
         bot.active_characters = list(data["active_characters"])
     if "active_scenes" in data and isinstance(data["active_scenes"], list):
         bot.active_scenes = list(data["active_scenes"])
-    if "context_limit" in data:
-        loaded_limit = int(data["context_limit"])
-        # Safeguard: old status files stored message counts (e.g., 50).
-        # If value is unreasonably small for tokens, treat as legacy and use default.
-        if loaded_limit < 256:
-            print(f"⚠️ Legacy context_limit ({loaded_limit}) detected; using default {CONTEXT_LIMIT} tokens")
-            bot.context_limit = CONTEXT_LIMIT
-        else:
-            bot.context_limit = loaded_limit
+    if "context_limit" in data and "num_ctx" not in data:
+        # Legacy status files stored a second, independent budget next to
+        # num_ctx (usually 4096). It is not a setting any more: adopt it as the
+        # window only when it is a sane size, then let num_ctx drive everything.
+        try:
+            legacy_limit = int(data.get("context_limit") or 0)
+        except (TypeError, ValueError):
+            legacy_limit = 0
+        if legacy_limit >= MIN_CONTEXT_TOKENS:
+            bot.generation_options["num_ctx"] = clamp_context_tokens(legacy_limit)
+        elif legacy_limit:
+            print(
+                f"⚠️ Ignoring legacy context_limit ({legacy_limit} tokens); "
+                f"using num_ctx ({bot.generation_options.get('num_ctx', DEFAULT_CONTEXT_TOKENS)}) instead"
+            )
     if "response_length" in data:
         bot.response_length = int(data["response_length"]) if data["response_length"] is not None else None
     if "num_ctx" in data:
-        bot.generation_options["num_ctx"] = int(data["num_ctx"])
+        bot.generation_options["num_ctx"] = clamp_context_tokens(data["num_ctx"])
     if "temperature" in data:
         bot.generation_options["temperature"] = float(data["temperature"])
     if "top_p" in data:
@@ -199,7 +207,7 @@ class BotInstance:
         self.voice_mode = False
         self.voice_name = default_voice_name()
         self.voice_speed = DEFAULT_SPEED
-        self.context_limit = CONTEXT_LIMIT
+        self.story_backstory = ""
         self.response_length: Optional[int] = None
         self.last_latency = 0.0
         self.last_backup_path: Optional[Path] = None
@@ -449,8 +457,9 @@ class BotInstance:
 
         self.current_role = role_name
         self.current_mode = "chat"
+        self.story_backstory = ""
 
-        sys_content = get_role_content(role_name)
+        sys_content = self.build_system_message()["content"]
         system_msg = {"role": "system", "content": sys_content, "msg_ids": [], "is_command": False}
 
         ctx_path = self.get_role_context_path(role_name)
@@ -465,13 +474,48 @@ class BotInstance:
         self.set_history([system_msg] + loaded_msgs, reason=f"role:{role_name}", backup=backup)
         return True
 
+    @property
+    def context_limit(self) -> int:
+        """Token window for the rolling conversation, derived from ``num_ctx``.
+
+        There is deliberately no separate persisted budget: keeping a second
+        value is what let the prompt shrink to 4096 tokens while the model ran
+        at 32768, silently dropping the role/persona context and the opening
+        scene from the payload.
+        """
+        return clamp_context_tokens(
+            self.generation_options.get("num_ctx", DEFAULT_CONTEXT_TOKENS)
+        )
+
+    @context_limit.setter
+    def context_limit(self, value) -> None:
+        """Backward-compatible assignment; changes the model window itself."""
+        self.generation_options["num_ctx"] = clamp_context_tokens(value)
+
     def build_system_message(self) -> Dict[str, Any]:
-        """Builds the system prompt for the current role plus active persona."""
-        sys_content = get_role_content(self.current_role)
-        if self.current_persona:
-            persona_content = get_persona_content(self.current_persona)
-            if persona_content:
-                sys_content += f"\n\nUSER PERSONA:\n{persona_content}"
+        """Builds the system prompt for the current role, persona and story.
+
+        Routed through ``system_prompt.build_system_prompt`` so every caller
+        gets the same order: identity -> role -> story -> intensity ->
+        characters -> scenes -> length -> user persona -> closing reminder.
+        """
+        from .system_prompt import build_system_prompt
+
+        sys_content = build_system_prompt(
+            self.current_role,
+            self.current_persona,
+            mode=self.current_mode,
+            story_name=self.active_story,
+            characters=self.active_characters,
+            scenes=self.active_scenes,
+            intensity=self.smut_intensity,
+            response_length=self.response_length,
+            backstory=self.story_backstory,
+            role_block=get_role_content(self.current_role),
+            persona_block=(
+                get_persona_content(self.current_persona) if self.current_persona else ""
+            ),
+        )
         return {"role": "system", "content": sys_content, "msg_ids": [], "is_command": False}
 
     def refresh_system_prompt(self):
@@ -559,14 +603,8 @@ class BotInstance:
             except Exception as e:
                 print(f"⚠️ Error reading story context {ctx_path}: {e}")
 
-        role_content = get_role_content(self.current_role)
-        if backstory:
-            role_content += f"\n\nSTORY BACKSTORY / PREMISE:\n{backstory}"
-        if self.current_persona:
-            persona_content = get_persona_content(self.current_persona)
-            if persona_content:
-                role_content += f"\n\nUSER PERSONA:\n{persona_content}"
-        system_msg = {"role": "system", "content": role_content, "msg_ids": [], "is_command": False}
+        self.story_backstory = backstory
+        system_msg = self.build_system_message()
         self.set_history([system_msg] + loaded_msgs, reason=f"story:{story_name}", backup=backup)
         return True
 
@@ -641,13 +679,12 @@ class BotInstance:
                 "role": self.current_role,
                 "persona": self.current_persona,
                 "provider": self.current_provider,
-                "context_limit": self.context_limit,
                 "response_length": self.response_length,
                 "mode": self.current_mode,
                 "active_characters": self.active_characters,
                 "active_scenes": self.active_scenes,
                 "active_story": self.active_story,
-                "num_ctx": self.generation_options.get("num_ctx", 4096),
+                "num_ctx": self.generation_options.get("num_ctx", DEFAULT_CONTEXT_TOKENS),
                 "lazy_mode": self.lazy_mode,
                 "think_mode": self.think_mode,
                 "verbose_mode": self.verbose_mode,
@@ -689,7 +726,6 @@ class BotInstance:
                     self.current_role = meta.get("role", self.current_role)
                     self.current_persona = meta.get("persona", self.current_persona)
                     self.current_provider = meta.get("provider", self.current_provider)
-                    self.context_limit = meta.get("context_limit", self.context_limit)
                     self.response_length = meta.get("response_length", None)
                     self.current_mode = meta.get("mode", "chat")
                     self.active_characters = meta.get("active_characters", [])
@@ -704,7 +740,7 @@ class BotInstance:
                     if "voice_speed" in meta:
                         self.voice_speed = clamp_speed(meta["voice_speed"])
                     if "num_ctx" in meta:
-                        self.generation_options["num_ctx"] = meta["num_ctx"]
+                        self.generation_options["num_ctx"] = clamp_context_tokens(meta["num_ctx"])
                 else:
                     self.set_history(data, reason=f"session:{clean_name}", backup=backup)
                 return True
@@ -767,8 +803,7 @@ class BotInstance:
 
         if not loaded:
             self.set_history(
-                [{"role": "system", "content": get_role_content(self.current_role),
-                  "msg_ids": [], "is_command": False}],
+                [self.build_system_message()],
                 reason="startup", backup=False
             )
 

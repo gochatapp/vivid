@@ -32,7 +32,8 @@ async def run():
     checks = [
         ("/", "text/html"),
         ("/setup", "text/html"),
-        ("/browse", "text/html"),
+        ("/browser", "text/html"),
+        ("/browser.html", "text/html"),
         ("/browser_static", "text/html"),
         ("/api/config", "application/json"),
         ("/api/models?type=llamacpp&base=http://127.0.0.1:1/v1", "application/json"),

@@ -24,7 +24,7 @@ vm.runInNewContext(
   html.slice(parserStart, parserEnd)
     + html.slice(appearanceStart, sourceFieldsEnd)
     + "\nthis.parseGeneratedImagePrompt = parseGeneratedImagePrompt;"
-    + "\nthis.ensureWaistUpImagePrompt = ensureWaistUpImagePrompt;"
+    + "\nthis.ensureMidThighUpImagePrompt = ensureMidThighUpImagePrompt;"
     + "\nthis.imagePromptAppearanceDetails = imagePromptAppearanceDetails;"
     + "\nthis.imagePromptSourceFields = imagePromptSourceFields;",
   context
@@ -47,12 +47,17 @@ assert(
   "custom Perchance prompt source option should be available"
 );
 assert(
-  /framing the character from the waist up, regardless of scene or pose/.test(html),
-  "standard image prompts should require waist-up framing"
+  /framing the character from mid-thigh up, regardless of scene or pose/.test(html),
+  "standard image prompts should require mid-thigh-up framing"
 );
 assert(
-  /Always frame the character from the waist up, overriding any conflicting framing in the custom prompt/.test(html),
-  "custom image prompts should require waist-up framing"
+  /Use the supplied openingScene as the scene source/.test(html)
+  && /visually identifiable background details/.test(html),
+  "opening-scene image prompts should include explicit background details"
+);
+assert(
+  /Always frame the character from mid-thigh up, overriding any conflicting framing in the custom prompt/.test(html),
+  "custom image prompts should require mid-thigh-up framing"
 );
 assert.deepStrictEqual(
   JSON.parse(JSON.stringify(context.imagePromptSourceFields("Character details", "A first meeting.", "character_description"))),
@@ -107,16 +112,16 @@ assert.deepStrictEqual(
 const plainPrompt = "A yoga instructor with long wavy hair, smiling warmly.";
 assert.strictEqual(context.parseGeneratedImagePrompt(plainPrompt), plainPrompt);
 assert.strictEqual(
-  context.ensureWaistUpImagePrompt(plainPrompt),
-  "Waist-up framing: " + plainPrompt
+  context.ensureMidThighUpImagePrompt(plainPrompt),
+  "Mid-thigh-up framing: " + plainPrompt
 );
 assert.strictEqual(
-  context.ensureWaistUpImagePrompt("A yoga instructor, viewed from the waist up."),
-  "A yoga instructor, viewed from the waist up."
+  context.ensureMidThighUpImagePrompt("A yoga instructor, viewed from mid-thigh up."),
+  "A yoga instructor, viewed from mid-thigh up."
 );
 assert.strictEqual(
-  context.ensureWaistUpImagePrompt("A yoga instructor in a waist-up portrait."),
-  "A yoga instructor in a waist-up portrait."
+  context.ensureMidThighUpImagePrompt("A yoga instructor in a mid-thigh-up portrait."),
+  "A yoga instructor in a mid-thigh-up portrait."
 );
 assert.strictEqual(
   context.parseGeneratedImagePrompt(JSON.stringify({ imagePrompt: plainPrompt })),

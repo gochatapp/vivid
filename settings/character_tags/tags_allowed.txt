@@ -7,7 +7,17 @@ NSFW     | Explicit adult sexual content; the focus may include physical acts.
 Mature   | Adult emotional, violent, heavy, or dark themes; may or may not include sex.
 18+      | Adult-only graphic or extreme sexual content combined with mature themes.
 
-## 2. Genre
+## 2. Lead Character
+
+The gender of the central character or role. Include one when it is clear from the text.
+
+| Tag            | Description                                              |
+| -------------- | -------------------------------------------------------- |
+| Female Lead    | The central character is female                          |
+| Male Lead      | The central character is male                            |
+| Nonbinary Lead | The central character is nonbinary or genderfluid        |
+
+## 3. Genre
 
 The main type of story being told.
 
@@ -32,7 +42,7 @@ The main type of story being told.
 | Survival      | Enduring dangerous environments or disasters     |
 | Slice of Life | Everyday experiences and personal relationships  |
 
-## 3. Relationship
+## 4. Relationship
 
 Who the characters are to one another, or the nature of their relationships.
 
@@ -62,16 +72,6 @@ Who the characters are to one another, or the nature of their relationships.
 | Friends with Benefits | Friendship paired with a consensual sexual relationship     |
 | Romantic & Sexual   | A relationship that combines romance and sexual intimacy      |
 | Purely Sexual       | A relationship whose focus is consensual physical intimacy   |
-
-## 4. Lead Character
-
-The gender of the central character or role. Include one when it is clear from the text.
-
-| Tag            | Description                                              |
-| -------------- | -------------------------------------------------------- |
-| Female Lead    | The central character is female                          |
-| Male Lead      | The central character is male                            |
-| Nonbinary Lead | The central character is nonbinary or genderfluid        |
 
 ## 5. Setting
 

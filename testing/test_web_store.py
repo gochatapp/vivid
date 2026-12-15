@@ -1,5 +1,5 @@
 """
-Tests for the community store web API used by /browse.
+Tests for the community store web API used by /browser.
 
 Covers GET /api/store (fetch + cache), GET /api/installed, and the
 install/uninstall endpoints. GitHub access is stubbed out, and all file
@@ -26,6 +26,7 @@ from aiohttp.test_utils import TestClient, TestServer
 PASS = 0
 FAIL = 0
 GIST_ID = "0123456789abcdef0123456789abcdef"
+PACK_GIST_ID = "aaaabbbbccccddddeeeeffff00001111"
 STORY_GIST_ID = "fedcba9876543210fedcba9876543210"
 
 
@@ -57,19 +58,64 @@ def make_fake_gist():
     }
 
 
+def make_pack_gist():
+    """Gist metadata for a creator pack: two characters and one story record.
+
+    The records are built with the real creator-pack writer so the fixture keeps
+    the published format (frontmatter + ``## Character Profile``). No record has
+    a thumb, which keeps the install path off the network.
+    """
+    pack = web_server.creator_pack_api
+    return {
+        "files": {
+            "Character_Ada-Lovelace.md": {
+                "content": pack.character_markdown(
+                    name="Ada Lovelace",
+                    summary="Analytical engine pioneer.",
+                    tags=["SFW"],
+                    profile="You are Ada Lovelace, a Victorian mathematician.",
+                    opening_scene="Ada lifts the candle.\n\n---\n\nSummary after the break.",
+                    gist_id=PACK_GIST_ID,
+                ),
+                "truncated": False,
+                "raw_url": "",
+            },
+            "Character_Grace-Hopper.md": {
+                "content": pack.character_markdown(
+                    name="Grace Hopper",
+                    summary="Compiler pioneer.",
+                    tags=["SFW"],
+                    profile="You are Grace Hopper, a rear admiral and programmer.",
+                    gist_id=PACK_GIST_ID,
+                ),
+                "truncated": False,
+                "raw_url": "",
+            },
+            # Never parsed: _store_definition rejects story records up front.
+            "Story_First-Boot.md": {
+                "content": "---\ntype: story\n---\n\n## Premise\n\nA story.\n",
+                "truncated": False,
+                "raw_url": "",
+            },
+        }
+    }
+
+
 async def run():
     tmp_dir = Path(tempfile.mkdtemp(prefix="vividstore_"))
     roles_dir = tmp_dir / "roles"
+    personas_dir = tmp_dir / "personas"
     context_dir = tmp_dir / "context"
     config_dir = tmp_dir / "config"
     stories_dir = tmp_dir / "stories"
-    for folder in (roles_dir, context_dir, config_dir, stories_dir):
+    for folder in (roles_dir, personas_dir, context_dir, config_dir, stories_dir):
         folder.mkdir()
 
     originals = {
         name: getattr(web_server, name)
         for name in (
             "CHAT_ROLES_DIR",
+            "CHAT_PERSONAS_DIR",
             "CHAT_CONTEXT_DIR",
             "CHAT_CONFIG_DIR",
             "STORIES_DIR",
@@ -81,24 +127,55 @@ async def run():
     original_cache = dict(web_server._store_cache)
 
     web_server.CHAT_ROLES_DIR = roles_dir
+    web_server.CHAT_PERSONAS_DIR = personas_dir
     web_server.CHAT_CONTEXT_DIR = context_dir
     web_server.CHAT_CONFIG_DIR = config_dir
     web_server.STORIES_DIR = stories_dir
     web_server._store_cache.update(fetched_at=0.0, data=None)
 
+    # The store record is the scanner's index: gists / characters / stories are
+    # maps keyed "<creator gist>:<record file>" (see chatDB/scan_data.py).
+    store_record = {
+        "gists": {
+            GIST_ID: {"owner": "tester", "characters": 0},
+            PACK_GIST_ID: {"owner": "tester", "characters": 2, "stories": 1},
+        },
+        "characters": {
+            f"{PACK_GIST_ID}:Character_Ada-Lovelace.md": {
+                "filename": "Character_Ada-Lovelace.md",
+                "gist_id": PACK_GIST_ID,
+                "charactername": "Ada Lovelace",
+                "summary": "Analytical engine pioneer.",
+                "tags": ["SFW"],
+            },
+            f"{PACK_GIST_ID}:Character_Grace-Hopper.md": {
+                "filename": "Character_Grace-Hopper.md",
+                "gist_id": PACK_GIST_ID,
+                "charactername": "Grace Hopper",
+                "summary": "Compiler pioneer.",
+                "tags": ["SFW"],
+            },
+        },
+        "stories": {
+            f"{PACK_GIST_ID}:Story_First-Boot.md": {
+                "filename": "Story_First-Boot.md",
+                "gist_id": PACK_GIST_ID,
+                "storyname": "First Boot",
+                "summary": "A story.",
+            },
+        },
+        "tag_rank": {"SFW": 0},
+    }
+
     async def fake_fetch_store_db():
-        return {
-            "roles": [{"gist_id": GIST_ID, "rolename": "store_test"}],
-            "personas": [{"gist_id": STORY_GIST_ID, "personaname": "legacy"}],
-            "stories": [{"gist_id": STORY_GIST_ID, "storyname": "story_test"}],
-            "characters": [{"gist_id": GIST_ID, "charactername": "character_test"}],
-            "tag_rank": {"SFW": 0},
-        }
+        return store_record
 
     async def fake_fetch_gist(session, gist_id):
-        if gist_id != GIST_ID:
-            raise RuntimeError(f"Gist not found: {gist_id}")
-        return make_fake_gist()
+        if gist_id == GIST_ID:
+            return make_fake_gist()
+        if gist_id == PACK_GIST_ID:
+            return make_pack_gist()
+        raise RuntimeError(f"Gist not found: {gist_id}")
 
     async def fake_read_gist_file(session, file_info):
         return file_info.get("content", "")
@@ -122,8 +199,25 @@ async def run():
             resp = await client.get("/api/store")
             check("status 200", resp.status == 200, f"got {resp.status}")
             data = await resp.json()
-            check("characters returned", len(data.get("characters", [])) == 1)
-            check("stories returned", len(data.get("stories", [])) == 1)
+            check("characters section passed through",
+                  list(data.get("characters", {})) == [
+                      f"{PACK_GIST_ID}:Character_Ada-Lovelace.md",
+                      f"{PACK_GIST_ID}:Character_Grace-Hopper.md",
+                  ], str(data.get("characters"))[:200])
+            check("character record keeps its filename",
+                  data["characters"][
+                      f"{PACK_GIST_ID}:Character_Ada-Lovelace.md"
+                  ].get("filename") == "Character_Ada-Lovelace.md")
+            check("stories section passed through",
+                  list(data.get("stories", {})) == [
+                      f"{PACK_GIST_ID}:Story_First-Boot.md"
+                  ])
+            check("gists section passed through",
+                  PACK_GIST_ID in data.get("gists", {}))
+            check("record served as-is (no dropped keys)",
+                  data["characters"][
+                      f"{PACK_GIST_ID}:Character_Ada-Lovelace.md"
+                  ].get("charactername") == "Ada Lovelace")
             check("legacy roles omitted", "roles" not in data)
             check("legacy personas omitted", "personas" not in data)
             check("tag_rank returned", data.get("tag_rank") == {"SFW": 0})
@@ -135,7 +229,7 @@ async def run():
                          "/api/catbox/upload"):
                 removed = await client.get(path)
                 check(path + " is gone", removed.status == 404, f"got {removed.status}")
-            browser = await client.get("/browse")
+            browser = await client.get("/browser")
             browser_html = await browser.text()
             check("Characters tab remains", 'id="tabCharacters"' in browser_html)
             check("Stories tab remains", 'id="tabStories"' in browser_html)
@@ -219,6 +313,173 @@ async def run():
             )
             check("invalid JSON -> 400", resp.status == 400,
                   f"got {resp.status}")
+
+            # --- POST /api/store/install (creator pack records) -----------
+            print("\nPOST /api/store/install - creator pack records")
+            ada_name = f"Ada-Lovelace!{PACK_GIST_ID}"
+            grace_name = f"Grace-Hopper!{PACK_GIST_ID}"
+
+            resp = await client.post(
+                "/api/store/install",
+                json={
+                    "kind": "role",
+                    "gist_id": PACK_GIST_ID,
+                    "filename": "Character_Ada-Lovelace.md",
+                },
+            )
+            check("pack record install 200", resp.status == 200,
+                  f"got {resp.status} ({await resp.text()})")
+            result = await resp.json()
+            check("pack record install ok", result.get("ok") is True)
+            check("installed record reported",
+                  result.get("record") == "Character_Ada-Lovelace.md",
+                  str(result.get("record")))
+            check("installed name reported",
+                  result.get("role") == "Ada-Lovelace", str(result.get("role")))
+            ada_path = roles_dir / f"{ada_name}.md"
+            check("record installed as Markdown", ada_path.exists())
+            check("record profile became the prompt",
+                  ada_path.exists()
+                  and "Victorian mathematician" in ada_path.read_text(encoding="utf-8"),
+                  ada_path.read_text(encoding="utf-8")[:120] if ada_path.exists() else "")
+            check("frontmatter is not part of the prompt",
+                  ada_path.exists()
+                  and not ada_path.read_text(encoding="utf-8").startswith("---"))
+            scene_path = roles_dir / f"{ada_name}+opening_scene.md"
+            check("record opening scene installed",
+                  scene_path.exists())
+            check("opening scene summary trimmed",
+                  scene_path.exists()
+                  and scene_path.read_text(encoding="utf-8")
+                  == "Ada lifts the candle.",
+                  scene_path.read_text(encoding="utf-8") if scene_path.exists() else "")
+            check("sibling record not installed",
+                  not (roles_dir / f"{grace_name}.md").exists())
+
+            resp = await client.post(
+                "/api/store/install",
+                json={
+                    "kind": "persona",
+                    "gist_id": PACK_GIST_ID,
+                    "filename": "Character_Grace-Hopper.md",
+                },
+            )
+            check("record installs as persona", resp.status == 200,
+                  f"got {resp.status} ({await resp.text()})")
+            check("persona file written",
+                  (personas_dir / f"{grace_name}.md").exists())
+            check("personas get no opening scene",
+                  not (personas_dir / f"{grace_name}+opening_scene.md").exists())
+
+            resp = await client.post(
+                "/api/store/install", json={"kind": "role", "gist_id": PACK_GIST_ID}
+            )
+            check("multi-character pack without filename -> 502",
+                  resp.status == 502, f"got {resp.status}")
+            check("pack error asks for the record",
+                  "pick the record" in (await resp.json()).get("error", ""))
+
+            resp = await client.post(
+                "/api/store/install",
+                json={
+                    "kind": "role",
+                    "gist_id": PACK_GIST_ID,
+                    "filename": "Story_First-Boot.md",
+                },
+            )
+            check("story record rejected -> 502", resp.status == 502,
+                  f"got {resp.status}")
+            check("story record error explains",
+                  "story record" in (await resp.json()).get("error", ""))
+
+            resp = await client.post(
+                "/api/store/install",
+                json={
+                    "kind": "role",
+                    "gist_id": PACK_GIST_ID,
+                    "filename": "Character_Ghost.md",
+                },
+            )
+            check("stale record -> 502", resp.status == 502,
+                  f"got {resp.status}")
+            check("stale record error explains",
+                  "no longer contains" in (await resp.json()).get("error", ""))
+
+            resp = await client.post(
+                "/api/store/install",
+                json={"kind": "persona", "gist_id": GIST_ID},
+            )
+            check("role gist cannot install as persona -> 502",
+                  resp.status == 502, f"got {resp.status}")
+
+            print("\nGET /api/installed - creator pack records")
+            resp = await client.get("/api/installed")
+            installed = (await resp.json()).get("installed", [])
+            role_entries = {
+                (i["gist_id"], i["name"]) for i in installed if i["kind"] == "role"
+            }
+            persona_entries = {
+                (i["gist_id"], i["name"]) for i in installed if i["kind"] == "persona"
+            }
+            check("installed record listed by name",
+                  (PACK_GIST_ID, "Ada-Lovelace") in role_entries, str(role_entries))
+            check("installed persona listed by name",
+                  (PACK_GIST_ID, "Grace-Hopper") in persona_entries,
+                  str(persona_entries))
+
+            # --- POST /api/store/uninstall (creator pack records) ---------
+            print("\nPOST /api/store/uninstall - creator pack records")
+            # Install Grace as a role too, so the name-scoped uninstall has a
+            # sibling to leave alone.
+            resp = await client.post(
+                "/api/store/install",
+                json={
+                    "kind": "role",
+                    "gist_id": PACK_GIST_ID,
+                    "filename": "Character_Grace-Hopper.md",
+                },
+            )
+            check("second role record installed", resp.status == 200,
+                  f"got {resp.status}")
+
+            resp = await client.post(
+                "/api/store/uninstall",
+                json={"kind": "role", "gist_id": PACK_GIST_ID, "name": "Ada-Lovelace"},
+            )
+            check("named uninstall 200", resp.status == 200,
+                  f"got {resp.status} ({await resp.text()})")
+            check("named record file gone", not ada_path.exists())
+            check("named record scene gone", not scene_path.exists())
+            check("sibling role record kept", (roles_dir / f"{grace_name}.md").exists())
+            check("persona record kept",
+                  (personas_dir / f"{grace_name}.md").exists())
+
+            resp = await client.post(
+                "/api/store/uninstall",
+                json={"kind": "role", "gist_id": PACK_GIST_ID, "name": "Nobody"},
+            )
+            check("unknown name -> 404", resp.status == 404,
+                  f"got {resp.status}")
+            check("unknown name leaves the sibling",
+                  (roles_dir / f"{grace_name}.md").exists())
+
+            resp = await client.post(
+                "/api/store/uninstall",
+                json={"kind": "role", "gist_id": PACK_GIST_ID},
+            )
+            check("gist-wide uninstall 200", resp.status == 200,
+                  f"got {resp.status}")
+            check("every role record gone",
+                  not list(roles_dir.glob(f"*!{PACK_GIST_ID}*")))
+
+            resp = await client.post(
+                "/api/store/uninstall",
+                json={"kind": "persona", "gist_id": PACK_GIST_ID, "name": "Grace-Hopper"},
+            )
+            check("named persona uninstall 200", resp.status == 200,
+                  f"got {resp.status}")
+            check("persona record gone",
+                  not list(personas_dir.glob(f"*!{PACK_GIST_ID}*")))
 
             # --- POST /api/store/uninstall --------------------------------
             print("\nPOST /api/store/uninstall")

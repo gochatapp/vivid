@@ -116,17 +116,34 @@ def process_character_image(data: bytes) -> Tuple[bytes, bool, int, int]:
         raise CharacterImageError("The uploaded image could not be processed.") from exc
 
 
-def character_image_to_jpeg(data: bytes) -> bytes:
-    """Validate a character image and return its first frame as a JPEG."""
-    resized, _, _, _ = process_character_image(data)
+def image_bytes_to_jpeg(data: bytes, quality: int = 90) -> bytes:
+    """Return *data* as JPEG bytes, converting any other supported format.
+
+    ImgBB hosts the public thumbnails for the Character Generator and the
+    Story Creator, and both pages must hand it a JPG rather than a PNG. PNG and
+    WebP input is flattened onto white (JPEG has no alpha channel) and
+    re-encoded, while input that is already a still JPEG is returned untouched
+    so it is not re-compressed. Animated images use their first frame.
+    """
     try:
-        with Image.open(BytesIO(resized)) as image:
+        with Image.open(BytesIO(data)) as image:
+            if image.format == "JPEG" and getattr(image, "n_frames", 1) == 1:
+                return data
             image.seek(0)
-            rgba = image.convert("RGBA")
+            oriented = ImageOps.exif_transpose(image)
+            rgba = oriented.convert("RGBA")
             jpeg = Image.new("RGB", rgba.size, (255, 255, 255))
             jpeg.paste(rgba, mask=rgba.getchannel("A"))
             output = BytesIO()
-            jpeg.save(output, format="JPEG", quality=90, optimize=True)
+            jpeg.save(output, format="JPEG", quality=quality, optimize=True)
             return output.getvalue()
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
-        raise CharacterImageError("The uploaded image could not be converted to JPEG.") from exc
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise CharacterImageError(
+            "The image could not be converted to JPEG."
+        ) from exc
+
+
+def character_image_to_jpeg(data: bytes) -> bytes:
+    """Validate a character image and return its first frame as a JPEG."""
+    resized, _, _, _ = process_character_image(data)
+    return image_bytes_to_jpeg(resized)

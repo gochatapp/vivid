@@ -227,6 +227,12 @@ class FakeTracker:
     def claim_story(self, *args):
         return None
 
+    def release_chat(self, *args):
+        return None
+
+    def release_story(self, *args):
+        return None
+
 
 def make_temp_layout(tmp):
     """Creates the chat/story folders a bot reads and writes during a switch."""

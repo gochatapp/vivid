@@ -181,7 +181,11 @@ Every LLM prompt is prefixed with a composite System Instruction:
       only; the records carry the public URLs. Base64 image data is uploaded even
       when it arrives without its `data:` prefix (the Character Generator strips
       it), and a record field that is not an `http(s)://` link is dropped instead
-      of being written, so no record can ever hold a raw image blob.
+      of being written, so no record can ever hold a raw image blob. Every image
+      is converted to JPEG before the ImgBB request, so the Character Generator
+      (which produces PNG portraits) and the Story Creator both publish `.jpg`
+      thumbnails; transparency is flattened onto white and animated images use
+      their first frame.
 * pychat only writes: no background task, no local index and no GitHub polling.
   A publish is one read of the pack plus one `PATCH`. Discovering and indexing
   published packs belongs to the separate `chatDB` project

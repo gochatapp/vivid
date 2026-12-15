@@ -40,12 +40,18 @@ from .config import (
 from . import creator_pack as creator_pack_api
 from .bot_instance import BotInstance
 from .providers import create_provider
-from .character_generator import generate_character_details, load_allowed_character_tags
+from .character_generator import (
+    CHARACTER_TAG_QUOTAS,
+    generate_character_details,
+    load_allowed_character_tag_categories,
+    load_allowed_character_tags,
+)
 from .character_image import (
     CharacterImageError,
     MAX_IMAGE_UPLOAD_BYTES,
     OUTPUT_SIZE as CHARACTER_IMAGE_OUTPUT_SIZE,
     character_image_to_jpeg,
+    image_bytes_to_jpeg,
     process_character_image,
 )
 from .chat_files import (
@@ -57,11 +63,14 @@ from .chat_files import (
 WEB_DIR = BASE_DIR / "web"
 
 # --- Community store (GitHub Gist) -----------------------------------------
-# The browser at /browse reads the community character/story database published in a
-# public gist. Fetching it server-side keeps the GitHub rate limit on the app
-# (optionally authenticated with GITHUB_TOKEN) instead of the visitor's IP.
+# The browser at /browser is a *read-only* consumer of the scan record the
+# separate chatDB scanner publishes (chatDB/scan_data.py -> scan_data.json).
+# Nothing in pychat writes the store record: publishing is the scanner's job,
+# so /browser only ever reads it. Fetching it server-side keeps the GitHub rate
+# limit on the app (optionally authenticated with GITHUB_TOKEN) instead of the
+# visitor's IP.
 STORE_GIST_ID = "4f4cde4c3ff29da02a89a613e039f900"
-STORE_DB_FILENAME = "db_chatgo.json"
+STORE_DB_FILENAME = "scan_data.json"
 STORE_CACHE_TTL = 300  # seconds
 STORE_GIST_ID_RE = re.compile(r"([0-9a-fA-F]{16,})")
 STORE_INSTALLED_SUFFIX_RE = re.compile(r"!([0-9a-fA-F]{16,})$")
@@ -111,7 +120,6 @@ async def api_bots(request: Request) -> Response:
             "active_story": bot.active_story,
             "active_characters": bot.active_characters,
             "active_scenes": bot.active_scenes,
-            "context_limit": bot.context_limit,
             "lazy_mode": bot.lazy_mode,
             "think_mode": bot.think_mode,
             "verbose_mode": bot.verbose_mode,
@@ -799,12 +807,15 @@ async def api_character_gen_tags(request: Request) -> Response:
     """Return the allowed tag labels used by Character Generator."""
     try:
         tags = load_allowed_character_tags()
+        categories = load_allowed_character_tag_categories()
     except (OSError, ValueError):
         return web.json_response(
             {"error": "Character Generator tags could not be loaded."},
             status=500,
         )
-    return web.json_response({"tags": tags})
+    return web.json_response(
+        {"tags": tags, "categories": categories, "quotas": CHARACTER_TAG_QUOTAS}
+    )
 
 
 async def api_character_gen_image(request: Request) -> Response:
@@ -1107,7 +1118,7 @@ async def api_character_gen_save_local(request: Request) -> Response:
 
 
 # --- Community store API ---------------------------------------------------
-# Backs /browse: the character/story database, install targets and
+# Backs /browser: the character/story database, install targets and
 # install/uninstall buttons on character cards.
 
 def _parse_gist_id(value) -> str:
@@ -1170,7 +1181,18 @@ async def _read_gist_file(session: aiohttp.ClientSession, file_info: dict) -> st
 
 
 async def _fetch_store_db() -> dict:
-    """Download and parse the community store database from its gist."""
+    """Download and parse the store's scan record (``scan_data.json``).
+
+    The record is the creator-pack index built by the chatDB scanner:
+
+      ``gists``       one entry per scanned creator pack
+      ``characters``  records keyed ``"<creator gist>:<Character_*.md>"``
+      ``stories``     records keyed ``"<creator gist>:<Story_*.md>"``
+
+    Its maps are passed through as the scanner wrote them; ``web/app.js``
+    flattens them into the cards /browser renders. There is no local store
+    database and no write path here - the scanner owns the record.
+    """
     async with aiohttp.ClientSession() as session:
         gist = await _fetch_gist(session, STORE_GIST_ID)
         files = gist.get("files") or {}
@@ -1188,13 +1210,21 @@ async def _fetch_store_db() -> dict:
 
     if not isinstance(data, dict):
         raise RuntimeError(f"{STORE_DB_FILENAME} is not a JSON object.")
-    data.setdefault("stories", [])
-    data.setdefault("characters", [])
+    for key in ("characters", "stories"):
+        section = data.get(key)
+        if section is None:
+            data[key] = {}
+        elif not isinstance(section, (dict, list)):
+            raise RuntimeError(
+                f"{STORE_DB_FILENAME} has an invalid '{key}' section."
+            )
+    data.setdefault("gists", {})
+    data.setdefault("tag_rank", {})
     return data
 
 
 async def api_store(request: Request) -> Response:
-    """Serve the current community character/story store, cached briefly."""
+    """Serve the store's scan record (scan_data.json) as-is, cached briefly."""
     refresh = request.query.get("refresh", "").lower() in ("1", "true", "yes")
     now = time.monotonic()
     cached = _store_cache["data"]
@@ -1206,16 +1236,12 @@ async def api_store(request: Request) -> Response:
         return web.json_response(cached)
 
     try:
-        data = dict(await _fetch_store_db())
+        data = await _fetch_store_db()
     except Exception as exc:
         return web.json_response(
             {"error": f"Could not load store data: {exc}"}, status=502
         )
 
-    data.pop("roles", None)
-    data.pop("personas", None)
-    data.setdefault("stories", [])
-    data.setdefault("characters", [])
     _store_cache["data"] = data
     _store_cache["fetched_at"] = time.monotonic()
     return web.json_response(data)
@@ -1283,40 +1309,106 @@ def _find_store_tag(files: dict, prefix: str) -> str:
     return ""
 
 
-def _store_definition(files: dict, install_as: str) -> tuple[str, str]:
+def _creator_pack_record_kind(filename: str) -> str:
+    """Report what a creator-pack record file is ("" when it is not one).
+
+    Creator packs (see system/creator_pack.py) keep every record in one gist as
+    ``Character_<Slug>.md`` / ``Story_<Slug>.md``. Legacy tag-style gists keep a
+    single ``GOCHATAPP*TAG_*`` file instead, which is still supported so old
+    bookmarks keep installing.
+    """
+    name = Path(str(filename or "")).name
+    if not name.lower().endswith(".md"):
+        return ""
+    settings = get_creator_pack_config()
+    if name.startswith(str(settings["character_prefix"])):
+        return "character"
+    if name.startswith(str(settings["story_prefix"])):
+        return "story"
+    return ""
+
+
+def _store_definition(
+    files: dict, install_as: str, filename: str = ""
+) -> tuple[str, str]:
     """Pick the definition file of a store gist and report what the gist is.
 
-    ``install_as`` is the requested install target ("role" or "persona").
-    A role/persona gist installs as itself; a character gist
-    (GOCHATAPPCHARACTERTAG_*) installs either way, which is why characters have
-    two install paths while roles only have one. Returns
-    ``(file_name, item_type)`` where item_type is "role", "persona" or
-    "character".
+    ``install_as`` is the requested install target ("role" or "persona") and
+    ``filename`` names one creator-pack record (``Character_<Slug>.md``); the
+    store index lists every record separately, so the card's record has to be
+    installed, not "whatever the gist holds first".
+
+    Without ``filename`` a legacy tag gist installs its single definition, and a
+    creator pack installs its only character record - more than one is an error,
+    because guessing would install the wrong character.
+
+    A role/persona gist installs as itself; a character record installs either
+    way, which is why characters have two install paths while roles only have
+    one. Returns ``(file_name, item_type)`` where item_type is "role",
+    "persona" or "character".
     """
     own_prefix = ROLE_TAG_PREFIX if install_as == "role" else PERSONA_TAG_PREFIX
+    character_records = [
+        name for name in files if _creator_pack_record_kind(name) == "character"
+    ]
+
+    if filename:
+        if filename not in files:
+            raise RuntimeError(
+                f"This gist no longer contains {filename}. "
+                "Refresh the store and try again."
+            )
+        kind = _creator_pack_record_kind(filename)
+        if kind == "story":
+            raise RuntimeError(
+                "That is a story record; stories are installed from the Story Creator."
+            )
+        if kind == "character":
+            return filename, "character"
+        if filename.startswith(own_prefix):
+            return filename, install_as
+        if filename.startswith(CHARACTER_TAG_PREFIX):
+            return filename, "character"
+        raise RuntimeError(f"{Path(filename).name} is not a {install_as} definition.")
+
     own_tag = _find_store_tag(files, own_prefix)
     if own_tag:
         return own_tag, install_as
     character_tag = _find_store_tag(files, CHARACTER_TAG_PREFIX)
     if character_tag:
         return character_tag, "character"
+    if len(character_records) == 1:
+        return character_records[0], "character"
+    if len(character_records) > 1:
+        raise RuntimeError(
+            f"This gist is a creator pack holding {len(character_records)} "
+            "characters; pick the record to install."
+        )
     expected = (
         f"{ROLE_TAG_PREFIX}* role file"
         if install_as == "role"
         else f"{PERSONA_TAG_PREFIX}* persona file"
     )
     raise RuntimeError(
-        f"This gist does not contain a {expected} or a "
-        f"{CHARACTER_TAG_PREFIX}* character file."
+        f"This gist does not contain a {expected}, a "
+        f"{CHARACTER_TAG_PREFIX}* character file or a "
+        f"{get_creator_pack_config()['character_prefix']}* record."
     )
 
 
-async def _install_from_store(gist_id: str, install_as: str) -> dict:
-    """Install a store gist into chats/roles/ or chats/personas/.
+async def _install_from_store(
+    gist_id: str, install_as: str, filename: str = ""
+) -> dict:
+    """Install a store item into chats/roles/ or chats/personas/.
 
-    Definitions and thumb.md images are installed for both targets; opening
-    scenes are installed only for roles. ``install_as`` is the target ("role"
-    or "persona"); roles and personas keep the legacy .txt description name
+    ``filename`` selects one creator-pack record (``Character_<Slug>.md``); it
+    is empty for legacy tag gists. Definitions and thumb.md images are installed
+    for both targets; opening scenes are installed only for roles.
+
+    Creator-pack records are Markdown, so their ``## Character Profile`` section
+    - the character itself - becomes the installed prompt (the frontmatter is
+    index metadata), and the record's ``thumb`` / ``## Opening Scene`` replace
+    the sidecar files. Roles and personas keep the legacy .txt description name
     while characters - published as Markdown - are saved as .md, because the
     very same gist can be installed by either path.
     """
@@ -1326,20 +1418,33 @@ async def _install_from_store(gist_id: str, install_as: str) -> dict:
         gist = await _fetch_gist(session, gist_id)
         files = gist.get("files") or {}
 
-        tag_name, item_type = _store_definition(files, install_as)
-        name_prefix = (
-            CHARACTER_TAG_PREFIX if item_type == "character"
-            else ROLE_TAG_PREFIX if item_type == "role"
-            else PERSONA_TAG_PREFIX
-        )
-        item_name = _sanitize_role_name(
-            Path(tag_name).stem.replace(name_prefix, "")
-        )
-        full_name = f"{item_name}!{gist_id}"
-
+        tag_name, item_type = _store_definition(files, install_as, filename)
         item_text = await _read_gist_file(session, files[tag_name])
         if not item_text.strip():
             raise RuntimeError(f"The {item_type} file in this gist is empty.")
+
+        pack_record = _creator_pack_record_kind(tag_name) == "character"
+        opening_scene_text = ""
+        thumb_url = ""
+        if pack_record:
+            settings = get_creator_pack_config()
+            record = creator_pack_api.parse_character(item_text)
+            item_name = _sanitize_role_name(
+                Path(tag_name).stem[len(str(settings["character_prefix"])):]
+            )
+            item_text = record.get("profile") or item_text
+            opening_scene_text = record.get("opening_scene") or ""
+            thumb_url = record.get("thumb") or ""
+        else:
+            name_prefix = (
+                CHARACTER_TAG_PREFIX if item_type == "character"
+                else ROLE_TAG_PREFIX if item_type == "role"
+                else PERSONA_TAG_PREFIX
+            )
+            item_name = _sanitize_role_name(
+                Path(tag_name).stem.replace(name_prefix, "")
+            )
+        full_name = f"{item_name}!{gist_id}"
 
         target_dir.mkdir(parents=True, exist_ok=True)
         suffix = ".md" if item_type == "character" else ".txt"
@@ -1348,21 +1453,35 @@ async def _install_from_store(gist_id: str, install_as: str) -> dict:
         saved = [f"{target_path}/{definition_path.name}"]
 
         if install_as == "role":
-            # Prefer the Markdown sidecar, while still supporting legacy gists.
-            opening_scene_name = next(
-                (name for name in files if Path(name).name == "opening_scene.md"), None
-            ) or next(
-                (name for name in files if Path(name).name == "opening_scene.txt"), None
-            )
-            if opening_scene_name:
-                opening_scene_text = await _read_gist_file(session, files[opening_scene_name])
-                if opening_scene_text and opening_scene_text.strip():
-                    # Keep only the narrative scene, discard summary after ---.
-                    clean_scene = opening_scene_text.split('\n---\n')[0].strip()
-                    opening_scene_path = target_dir / f"{full_name}+opening_scene.md"
-                    opening_scene_path.write_text(clean_scene, encoding="utf-8")
-                    saved.append(f"{target_path}/{opening_scene_path.name}")
-                    print(f"✅ Saved opening scene: {opening_scene_path.name}")
+            if not opening_scene_text:
+                # Prefer the Markdown sidecar, while still supporting legacy gists.
+                opening_scene_name = next(
+                    (name for name in files if Path(name).name == "opening_scene.md"), None
+                ) or next(
+                    (name for name in files if Path(name).name == "opening_scene.txt"), None
+                )
+                if opening_scene_name:
+                    opening_scene_text = await _read_gist_file(
+                        session, files[opening_scene_name]
+                    )
+            if opening_scene_text and opening_scene_text.strip():
+                # Keep only the narrative scene, discard summary after ---.
+                clean_scene = opening_scene_text.split('\n---\n')[0].strip()
+                opening_scene_path = target_dir / f"{full_name}+opening_scene.md"
+                opening_scene_path.write_text(clean_scene, encoding="utf-8")
+                saved.append(f"{target_path}/{opening_scene_path.name}")
+                print(f"✅ Saved opening scene: {opening_scene_path.name}")
+
+        if thumb_url:
+            try:
+                ext = os.path.splitext(urlparse(thumb_url).path)[1] or ".jpg"
+                image_name = f"{full_name}{ext}"
+                (target_dir / image_name).write_bytes(
+                    await _download_bytes(session, thumb_url)
+                )
+                saved.append(f"{target_path}/{image_name}")
+            except Exception as exc:
+                print(f"Failed to download {item_type} image {thumb_url}: {exc}")
 
         thumb_name = next(
             (name for name in files if Path(name).name == "thumb.md"), None
@@ -1372,20 +1491,18 @@ async def _install_from_store(gist_id: str, install_as: str) -> dict:
             for index, image_url in enumerate(
                 re.findall(r'src="([^"]+)"', thumb_text)
             ):
+                if thumb_url and index == 0:
+                    # The record's own thumb is already saved above.
+                    continue
                 try:
                     ext = os.path.splitext(urlparse(image_url).path)[1] or ".jpg"
                     image_name = (
                         f"{full_name}{ext}" if index == 0
                         else f"{full_name}_{index}{ext}"
                     )
-                    async with session.get(
-                        image_url,
-                        headers={"User-Agent": "Mozilla/5.0"},
-                        timeout=aiohttp.ClientTimeout(total=30),
-                    ) as resp:
-                        if resp.status >= 400:
-                            raise RuntimeError(f"HTTP {resp.status}")
-                        (target_dir / image_name).write_bytes(await resp.read())
+                    (target_dir / image_name).write_bytes(
+                        await _download_bytes(session, image_url)
+                    )
                     saved.append(f"{target_path}/{image_name}")
                 except Exception as exc:
                     print(f"Failed to download {item_type} image {image_url}: {exc}")
@@ -1395,27 +1512,30 @@ async def _install_from_store(gist_id: str, install_as: str) -> dict:
         "kind": install_as,
         "item_type": item_type,
         install_as: item_name,
+        "record": Path(tag_name).name,
         "files": saved,
     }
 
 
-async def _install_role_from_store(gist_id: str) -> dict:
-    """Install a role gist - or a character gist - into chats/roles/."""
-    return await _install_from_store(gist_id, "role")
+async def _install_role_from_store(gist_id: str, filename: str = "") -> dict:
+    """Install a role gist - or one character record - into chats/roles/."""
+    return await _install_from_store(gist_id, "role", filename)
 
 
-async def _install_persona_from_store(gist_id: str) -> dict:
-    """Install a persona gist - or a character gist - into chats/personas/."""
-    return await _install_from_store(gist_id, "persona")
+async def _install_persona_from_store(gist_id: str, filename: str = "") -> dict:
+    """Install a persona gist - or one character record - into chats/personas/."""
+    return await _install_from_store(gist_id, "persona", filename)
 
 
 async def api_store_install(request: Request) -> Response:
-    """Install a store item into chats/roles/ or chats/personas/.
+    """Install one store item into chats/roles/ or chats/personas/.
 
-    ``kind`` is the install *target* ("role" or "persona"). Characters are
-    published once (GOCHATAPPCHARACTERTAG_*) but installable either way, so a
-    character gist is accepted by both targets; role and persona gists install
-    as themselves only.
+    ``kind`` is the install *target* ("role" or "persona") and ``filename`` is
+    the creator-pack record picked in the store (``Character_<Slug>.md``), so a
+    pack holding many characters installs exactly the card that was clicked.
+    Characters are published once but installable either way, so a character
+    record is accepted by both targets; role and persona gists install as
+    themselves only.
     """
     try:
         payload = await request.json()
@@ -1424,6 +1544,7 @@ async def api_store_install(request: Request) -> Response:
 
     kind = str(payload.get("kind") or "role").strip().lower()
     gist_id = _parse_gist_id(payload.get("gist_id") or payload.get("id"))
+    filename = str(payload.get("filename") or "").strip()
     if not gist_id:
         return web.json_response(
             {"error": "A valid gist_id is required."}, status=400
@@ -1435,17 +1556,23 @@ async def api_store_install(request: Request) -> Response:
 
     try:
         if kind == "role":
-            result = await _install_role_from_store(gist_id)
+            result = await _install_role_from_store(gist_id, filename)
         else:
-            result = await _install_persona_from_store(gist_id)
+            result = await _install_persona_from_store(gist_id, filename)
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     return web.json_response({"ok": True, **result})
 
 
-def _uninstall_role(gist_id: str) -> list[str]:
-    """Delete an installed role, its images, context and status files."""
+def _uninstall_items(folder: Path, gist_id: str, name: str = "") -> list[str]:
+    """Delete installed items of one gist, their images, context and status.
+
+    ``name`` narrows the cleanup to a single ``<name>!<gist_id>`` item, because
+    a creator pack keeps many characters in one gist: uninstalling one card must
+    not remove its siblings. With an empty ``name`` everything from that gist is
+    removed (the legacy behaviour and what the bot's .uninstall uses).
+    """
     removed = []
 
     def _remove(path: Path) -> None:
@@ -1460,104 +1587,73 @@ def _uninstall_role(gist_id: str) -> list[str]:
             rel = path
         removed.append(str(rel).replace("\\", "/"))
 
+    wanted = _sanitize_role_name(name) if name else ""
+
+    def _is_wanted(path: Path) -> bool:
+        if _installed_gist_id(path.stem) != gist_id:
+            return False
+        if not wanted:
+            return True
+        return path.stem.rsplit("!", 1)[0] == wanted
+
     full_names = set()
-    if CHAT_ROLES_DIR.exists():
-        # Both .md and .txt definitions count as installed names. Opening scene
-        # sidecars are not names: turning them into prefixes would make the
-        # cleanup below look for "<name>+opening_scene_*" files.
-        for path in CHAT_ROLES_DIR.iterdir():
+    if folder.exists():
+        # Both .md and .txt definitions count as installed names (roles are
+        # legacy .txt, characters install as .md). Opening scene sidecars are
+        # not names: turning them into prefixes would make the cleanup below
+        # look for "<name>+opening_scene_*" files.
+        for path in folder.iterdir():
             if (
                 path.is_file()
                 and path.suffix in (".txt", ".md")
                 and not path.stem.endswith("+opening_scene")
-                and _installed_gist_id(path.stem) == gist_id
+                and _is_wanted(path)
             ):
                 full_names.add(path.stem)
 
-        for path in CHAT_ROLES_DIR.iterdir():
+        for path in folder.iterdir():
             if not path.is_file():
                 continue
             stem = path.stem
             # "<name>!<gist>" matches the definition and every plain image;
             # "<name>!<gist>+..." / "<name>!<gist>_..." match the opening scene
             # sidecar and any extra gallery image.
-            if stem.endswith(f"!{gist_id}") or any(
-                stem.startswith(f"{name}+") or stem.startswith(f"{name}_")
-                for name in full_names
+            if _is_wanted(path) or any(
+                stem.startswith(f"{full}+") or stem.startswith(f"{full}_")
+                for full in full_names
             ):
                 _remove(path)
 
-    for folder, suffix in ((CHAT_CONTEXT_DIR, ".txt"), (CHAT_CONFIG_DIR, ".status")):
-        if not folder.exists():
+    for context_folder, suffix in (
+        (CHAT_CONTEXT_DIR, ".txt"),
+        (CHAT_CONFIG_DIR, ".status"),
+    ):
+        if not context_folder.exists():
             continue
-        for path in folder.iterdir():
-            if (
-                path.is_file()
-                and path.suffix == suffix
-                and _installed_gist_id(path.stem) == gist_id
-            ):
+        for path in context_folder.iterdir():
+            if path.is_file() and path.suffix == suffix and _is_wanted(path):
                 _remove(path)
 
     return removed
 
 
-def _uninstall_persona(gist_id: str) -> list[str]:
-    """Delete an installed persona, its images, context and status files."""
-    removed = []
+def _uninstall_role(gist_id: str, name: str = "") -> list[str]:
+    """Delete an installed role (or one record of a pack) and its files."""
+    return _uninstall_items(CHAT_ROLES_DIR, gist_id, name)
 
-    def _remove(path: Path) -> None:
-        try:
-            path.unlink()
-        except OSError as exc:
-            print(f"Failed to remove {path}: {exc}")
-            return
-        try:
-            rel = path.relative_to(BASE_DIR)
-        except ValueError:
-            rel = path
-        removed.append(str(rel).replace("\\", "/"))
 
-    full_names = set()
-    if CHAT_PERSONAS_DIR.exists():
-        # Personas installed as characters are stored as .md, so both suffixes
-        # count; opening scene sidecars are not names.
-        for path in CHAT_PERSONAS_DIR.iterdir():
-            if (
-                path.is_file()
-                and path.suffix in (".txt", ".md")
-                and not path.stem.endswith("+opening_scene")
-                and _installed_gist_id(path.stem) == gist_id
-            ):
-                full_names.add(path.stem)
-
-        for path in CHAT_PERSONAS_DIR.iterdir():
-            if not path.is_file():
-                continue
-            stem = path.stem
-            # Same cleanup rule as roles: the definition and its images end in
-            # "!<gist_id>", sidecars append "+..." or "_..." to that name.
-            if stem.endswith(f"!{gist_id}") or any(
-                stem.startswith(f"{name}+") or stem.startswith(f"{name}_")
-                for name in full_names
-            ):
-                _remove(path)
-
-    for folder, suffix in ((CHAT_CONTEXT_DIR, ".txt"), (CHAT_CONFIG_DIR, ".status")):
-        if not folder.exists():
-            continue
-        for path in folder.iterdir():
-            if (
-                path.is_file()
-                and path.suffix == suffix
-                and _installed_gist_id(path.stem) == gist_id
-            ):
-                _remove(path)
-
-    return removed
+def _uninstall_persona(gist_id: str, name: str = "") -> list[str]:
+    """Delete an installed persona (or one record of a pack) and its files."""
+    return _uninstall_items(CHAT_PERSONAS_DIR, gist_id, name)
 
 
 async def api_store_uninstall(request: Request) -> Response:
-    """Uninstall a role or persona installed from the community store."""
+    """Uninstall a role or persona installed from the community store.
+
+    ``name`` (optional) is the installed ``<name>`` part of
+    ``<name>!<gist_id>``; the store passes it because one creator pack can hold
+    several characters and only the clicked one may be removed.
+    """
     try:
         payload = await request.json()
     except Exception as exc:
@@ -1565,6 +1661,7 @@ async def api_store_uninstall(request: Request) -> Response:
 
     kind = str(payload.get("kind") or "role").strip().lower()
     gist_id = _parse_gist_id(payload.get("gist_id") or payload.get("id"))
+    name = str(payload.get("name") or "").strip()
     if not gist_id:
         return web.json_response(
             {"error": "A valid gist_id is required."}, status=400
@@ -1575,10 +1672,10 @@ async def api_store_uninstall(request: Request) -> Response:
         )
 
     if kind == "role":
-        removed = _uninstall_role(gist_id)
+        removed = _uninstall_role(gist_id, name)
         not_found_msg = "That role is not installed."
     else:
-        removed = _uninstall_persona(gist_id)
+        removed = _uninstall_persona(gist_id, name)
         not_found_msg = "That persona is not installed."
     if not removed:
         return web.json_response(
@@ -1654,7 +1751,12 @@ def _story_unique_stem(stem: str, used: set) -> str:
 async def _imgbb_upload_base64(
     session: aiohttp.ClientSession, image_base64: str, name: str = ""
 ) -> str:
-    """Upload a base64 (or data-URL) image to ImgBB and return its public URL."""
+    """Upload a base64 (or data-URL) image to ImgBB and return its public URL.
+
+    The image is normalised to JPEG first: the Character Generator produces PNG
+    portraits and the Story Creator expects JPG thumbnails, but ImgBB is the
+    public host for both (and for role images), so every upload is converted.
+    """
     api_key = get_imgbb_api_key().strip()
     if not api_key:
         raise RuntimeError(
@@ -1665,12 +1767,22 @@ async def _imgbb_upload_base64(
     payload = str(image_base64 or "").strip()
     if payload.startswith("data:") and "," in payload:
         payload = payload.split(",", 1)[1]
+    payload = "".join(payload.split())
     if not payload:
         raise RuntimeError("No image data to upload.")
 
+    try:
+        image_data = base64.b64decode(payload, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise RuntimeError("The image data was not valid base64.") from exc
+    try:
+        jpeg_data = image_bytes_to_jpeg(image_data)
+    except CharacterImageError as exc:
+        raise RuntimeError(str(exc)) from exc
+
     form = aiohttp.FormData()
     form.add_field("key", api_key)
-    form.add_field("image", payload)
+    form.add_field("image", base64.b64encode(jpeg_data).decode("ascii"))
     if name:
         form.add_field("name", str(name)[:64])
 
@@ -2273,7 +2385,18 @@ async def setup_page(request: Request) -> Response:
 
 
 async def browser_page(request: Request) -> Response:
+    """Serve the Browser page: the community store of characters and stories."""
     return await _serve_page("browser.html")
+
+
+async def browse_redirect(request: Request) -> Response:
+    """Send old /browse bookmarks to the Browser page.
+
+    The page is called "Browser" everywhere (web/browser.html, /browser), so
+    /browse exists only as a redirect: one page, one name.
+    """
+    query = request.query_string
+    raise web.HTTPFound(f"/browser?{query}" if query else "/browser")
 
 
 async def browser_static_page(request: Request) -> Response:
@@ -2292,8 +2415,12 @@ def create_web_app() -> web.Application:
     app.router.add_get("/index.html", index, name="index_html")
     app.router.add_get("/chat", chat_page, name="chat")
     app.router.add_get("/setup", setup_page, name="setup")
-    app.router.add_get("/browse", browser_page, name="browse")
     app.router.add_get("/browser", browser_page, name="browser")
+    # The HTML file name works as a direct link too, so browser_static.html can
+    # frame /browser.html both locally and on a static host.
+    app.router.add_get("/browser.html", browser_page, name="browser_html")
+    # One page, one name: /browse only redirects old bookmarks to /browser.
+    app.router.add_get("/browse", browse_redirect, name="browse_redirect")
     app.router.add_get("/browser_static", browser_static_page, name="browser_static")
     app.router.add_get("/character_gen", character_gen_page, name="character_gen")
     app.router.add_get("/story_creator", story_creator_page, name="story_creator")
@@ -2325,7 +2452,7 @@ def create_web_app() -> web.Application:
     app.router.add_post("/api/roles/save", api_roles_save)
     app.router.add_post("/api/character_gen/save_local", api_character_gen_save_local)
 
-    # Community store API (backs /browse)
+    # Community store API (backs /browser)
     app.router.add_get("/api/store", api_store)
     app.router.add_get("/api/installed", api_installed)
     app.router.add_post("/api/store/install", api_store_install)

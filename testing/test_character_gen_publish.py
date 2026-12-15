@@ -120,9 +120,11 @@ async def run():
             )
             persona_content = content.get_persona_content("Ada_Lovelace")
             assert role_content.startswith("You will answer as the character described")
-            assert role_content.endswith(payload["character_description"])
+            assert payload["character_description"] in role_content
+            assert role_content.rstrip().endswith("[END OF ROLE: Ada Lovelace]")
             assert persona_content.startswith("USER PERSONA - context for the user")
-            assert persona_content.endswith(payload["character_description"])
+            assert payload["character_description"] in persona_content
+            assert persona_content.rstrip().endswith("[END OF USER PERSONA: Ada Lovelace]")
 
     print("Character Generator local publishing and Gist wiring passed.")
     return True

@@ -1,1 +1,0 @@
-Write a rich character profile for a story character. Include personality, appearance, background, motivations, speech patterns, and relationships. Make them feel alive and consistent. Return only the character description.

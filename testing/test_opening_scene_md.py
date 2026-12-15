@@ -5,7 +5,7 @@ Covers:
   * ``.install`` (``_install_role_from_gist``) writes
     ``<role>!<gist>+opening_scene.md``
   * legacy gists that only carry ``opening_scene.txt`` still install
-  * ``/browse`` (``_install_role_from_store``, used by web/browser.html) writes
+  * ``/browser`` (``_install_role_from_store``, used by web/browser.html) writes
     the ``.md`` sidecar and prefers ``opening_scene.md`` when both exist
   * ``get_opening_scene()`` reads ``.md`` and falls back to the legacy ``.txt``
 

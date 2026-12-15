@@ -69,18 +69,22 @@ def get_story_creator_element_description_system() -> str:
 
 def get_story_creator_character_image_prompt() -> str:
     return load_prompt("story_creator", "character_image_prompt",
-        "You write a single detailed Perchance AI text-to-image prompt for a character portrait. Use only "
-        "appearance details from the character description. Frame from the hips up, make them attractive with a "
-        "genuine smile matching their personality. Include hair, eyes, face, body type, clothing, lighting. "
-        "Centered composition, clean background, soft lighting. No medium/technique mentions. One paragraph, "
+        "You write a single detailed Perchance AI text-to-image prompt for a character. Use only "
+        "appearance details from the character description. Frame from mid-thigh up and make the shot sexy and "
+        "flattering. For an adult woman, use a skirt with pantyhose, short skirt, shorts, or tight pants where "
+        "appropriate. For an adult man, use equally flattering fitted or tailored clothing. Use age-appropriate, "
+        "non-sexual styling for minors or characters whose age is unknown. Include hair, eyes, face, body type, "
+        "clothing, lighting. Centered composition, clean background, soft lighting. No medium/technique mentions. One paragraph, "
         "comma-separated tags only. No labels, no markdown.")
 
 def get_story_creator_character_image_prompt_system() -> str:
     return load_prompt_system("story_creator", "character_image_prompt",
-        "You write a single detailed Perchance AI text-to-image prompt for a character portrait. Use only "
-        "appearance details from the character description. Frame from the hips up, make them attractive with a "
-        "genuine smile matching their personality. Include hair, eyes, face, body type, clothing, lighting. "
-        "Centered composition, clean background, soft lighting. No medium/technique mentions. One paragraph, "
+        "You write a single detailed Perchance AI text-to-image prompt for a character. Use only "
+        "appearance details from the character description. Frame from mid-thigh up and make the shot sexy and "
+        "flattering. For an adult woman, use a skirt with pantyhose, short skirt, shorts, or tight pants where "
+        "appropriate. For an adult man, use equally flattering fitted or tailored clothing. Use age-appropriate, "
+        "non-sexual styling for minors or characters whose age is unknown. Include hair, eyes, face, body type, "
+        "clothing, lighting. Centered composition, clean background, soft lighting. No medium/technique mentions. One paragraph, "
         "comma-separated tags only. No labels, no markdown.")
 
 def get_story_creator_element_image_prompt() -> str:

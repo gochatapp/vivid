@@ -64,8 +64,24 @@ async def run():
         body = await resp.text()
         check("/setup references /static/setup.js", "/static/setup.js" in body)
 
+        resp = await client.get("/browser")
+        check("/browser 200", resp.status == 200, f"got {resp.status}")
+
+        # browser_static.html frames this path, so it must answer locally too.
+        resp = await client.get("/browser.html")
+        check("/browser.html 200", resp.status == 200, f"got {resp.status}")
+
+        # One page, one name: the old /browse path only redirects there.
         resp = await client.get("/browse")
-        check("/browse 200", resp.status == 200, f"got {resp.status}")
+        check("legacy /browse redirects to /browser",
+              resp.status == 200 and resp.url.path == "/browser",
+              f"got {resp.status} {resp.url.path}")
+
+        resp = await client.get("/browse?static=1")
+        check("legacy /browse keeps its query",
+              resp.status == 200 and resp.url.path == "/browser"
+              and resp.url.query.get("static") == "1",
+              f"got {resp.status} {resp.url}")
 
         resp = await client.get("/static/styles.css")
         check("/static/styles.css 200", resp.status == 200, f"got {resp.status}")

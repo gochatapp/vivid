@@ -824,13 +824,21 @@ async function scEnhance(kind) {
     let imagePrompt = "";
     try {
       imagePrompt = await scCallAi(
-        "You write a single detailed Perchance AI text-to-image prompt from a " +
-        target.label + " description.\n" +
-        "Use only appearance/visual details that can reasonably be gleaned from the description; " +
-        "where details are missing, choose simple, neutral, attractive defaults.\n" +
-        "Always write a centered composition, drawn-anime style, square aspect ratio, " +
-        "clean background, soft lighting.\n" +
-        "One paragraph only. No preamble, no explanation, no quotes, no bullet points.",
+        target.label === "character"
+          ? "You write a single detailed Perchance AI text-to-image prompt from a character description.\n" +
+            "Use only appearance/visual details that can reasonably be gleaned from the description.\n" +
+            "Frame from mid-thigh up and make the shot sexy and flattering. For an adult woman, use a skirt with " +
+            "pantyhose, a short skirt, shorts, or tight pants where appropriate. For an adult man, use equally " +
+            "flattering fitted or tailored clothing. Use age-appropriate, non-sexual styling for minors or characters whose age is unknown.\n" +
+            "Always write a centered composition, drawn-anime style, square aspect ratio, clean background, soft lighting.\n" +
+            "One paragraph only. No preamble, no explanation, no quotes, no bullet points."
+          : "You write a single detailed Perchance AI text-to-image prompt from a " +
+            target.label + " description.\n" +
+            "Use only appearance/visual details that can reasonably be gleaned from the description; " +
+            "where details are missing, choose simple, neutral, attractive defaults.\n" +
+            "Always write a centered composition, drawn-anime style, square aspect ratio, " +
+            "clean background, soft lighting.\n" +
+            "One paragraph only. No preamble, no explanation, no quotes, no bullet points.",
         target.label.charAt(0).toUpperCase() + target.label.slice(1) +
         " description:\n" + enhanced
       );

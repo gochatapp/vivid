@@ -36,6 +36,9 @@ from .config import (
     VIVID_PREFIX,
     GENERATION_OPTIONS,
     CONTEXT_LIMIT,
+    MIN_CONTEXT_TOKENS,
+    DEFAULT_CONTEXT_TOKENS,
+    clamp_context_tokens,
     AI_PROVIDERS,
     providers,
     provider_display_info,
@@ -68,6 +71,7 @@ from .content import (
     get_scene_content,
     get_opening_scene,
 )
+from .system_prompt import build_system_prompt, build_system_prompt_for_bot
 from .handlers import (
     setup_handlers,
     LAZY_COMMAND_MAP,
@@ -102,6 +106,9 @@ __all__ = [
     "VIVID_PREFIX",
     "GENERATION_OPTIONS",
     "CONTEXT_LIMIT",
+    "MIN_CONTEXT_TOKENS",
+    "DEFAULT_CONTEXT_TOKENS",
+    "clamp_context_tokens",
     "AI_PROVIDERS",
     "providers",
     "provider_display_info",
@@ -132,6 +139,9 @@ __all__ = [
     "get_element_content",
     "get_scene_content",
     "get_opening_scene",
+    # system_prompt
+    "build_system_prompt",
+    "build_system_prompt_for_bot",
     # handlers
     "setup_handlers",
     "LAZY_COMMAND_MAP",

@@ -1,5 +1,5 @@
 /*
- * Headless test for /browse cards and character install actions.
+ * Headless test for /browser cards and character install actions.
  *
  * Regression: card() used to call starsRow.remove() in non-static mode. The
  * `.stars` element is a *child* of `.stars-row`, so removing the row deleted
@@ -275,7 +275,7 @@ async function runFile(scriptPath) {
     subtitle: "roommate"
   };
 
-  // The local browser (/browse) is the non-static path.
+  // The local browser (/browser) is the non-static path.
   const local = await loadScript(scriptPath, "");
   const storyData = local.itemToCardArgs("stories", {
     storyname: "The_Detective",
@@ -354,7 +354,7 @@ async function runFile(scriptPath) {
         stillNotRole.actions.installPersona.hidden === true &&
         stillNotRole.actions.installRole.hidden === false);
 
-  // The static browser (/browse?static=1) copies the install commands.
+  // The static browser (/browser?static=1) copies the install commands.
   const stat = await loadScript(scriptPath, "?static=1");
   const staticCard = stat.card(ITEM);
   const staticRow = staticCard.row;
@@ -420,6 +420,121 @@ async function runFile(scriptPath) {
   check("a card without a gist URL reports the copy failure",
         noUrlCopy.attributes["aria-label"] === "Copy failed - try again",
         noUrlCopy.attributes["aria-label"]);
+
+  // --- scan_data.json records -------------------------------------------
+  // The store index is map-shaped ("<creator gist>:<record file>" -> record),
+  // so one creator pack contributes several cards that must be installed and
+  // uninstalled one record at a time.
+  console.log("\nstore records");
+  const GIST = "0123456789abcdef0123456789abcdef";
+  const storeData = local.normalizeStoreData({
+    gists: { [GIST]: { owner: "tester" } },
+    characters: {
+      [`${GIST}:Character_Ada-Lovelace.md`]: {
+        filename: "Character_Ada-Lovelace.md",
+        gist_id: GIST,
+        name: "Ada Lovelace",
+        summary: "Analytical engine pioneer.",
+        tags: ["SFW"],
+        quality: 4
+      },
+      [`${GIST}:Character_Grace-Hopper.md`]: {
+        filename: "Character_Grace-Hopper.md",
+        gist_id: GIST,
+        name: "Grace Hopper",
+        summary: "Compiler pioneer.",
+        tags: ["NSFW"],
+        quality: 3
+      }
+    },
+    stories: {
+      [`${GIST}:Story_First-Boot.md`]: {
+        filename: "Story_First-Boot.md",
+        gist_id: GIST,
+        storyname: "First Boot",
+        summary: "A story.",
+        tags: ["SFW"]
+      }
+    },
+    tag_rank: { SFW: 0 }
+  });
+  check("character records flattened from the map",
+        storeData.characters.length === 2, String(storeData.characters.length));
+  check("flattened records keep their filename",
+        storeData.characters[0].filename === "Character_Ada-Lovelace.md",
+        storeData.characters[0].filename);
+  check("record name becomes the card title",
+        storeData.characters[0].charactername === "Ada Lovelace",
+        storeData.characters[0].charactername);
+  check("story records flattened from the map",
+        storeData.stories.length === 1 &&
+        storeData.stories[0].storyname === "First Boot");
+  check("tag_rank kept", storeData.tag_rank.SFW === 0);
+
+  const ada = storeData.characters[0];
+  const grace = storeData.characters[1];
+  const adaCardArgs = local.itemToCardArgs("characters", ada);
+  check("card args carry the record filename",
+        adaCardArgs.filename === "Character_Ada-Lovelace.md",
+        adaCardArgs.filename);
+  check("an SFW record keeps its image unblurred",
+        adaCardArgs.sfw === "safe", adaCardArgs.sfw);
+  check("an adult-tagged record blurs its image",
+        local.itemToCardArgs("characters", grace).sfw === "unchecked",
+        local.itemToCardArgs("characters", grace).sfw);
+  check("record name drops the prefix and extension",
+        local.recordInstallName("Character_Ada-Lovelace.md") === "Ada-Lovelace",
+        local.recordInstallName("Character_Ada-Lovelace.md"));
+  check("record name sanitizes the slug",
+        local.recordInstallName("Character_J.R.R..md") === "JRR",
+        local.recordInstallName("Character_J.R.R..md"));
+
+  const requests = [];
+  local.fetch = async (url, options = {}) => {
+    requests.push({
+      url: String(url),
+      body: options.body ? JSON.parse(options.body) : null
+    });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true }),
+      text: async () => ""
+    };
+  };
+
+  await local.installRole(ada.gist_id, ada.filename);
+  check("install posts to /api/store/install",
+        requests[0].url === "/api/store/install", requests[0].url);
+  check("install posts the record filename",
+        requests[0].body.filename === "Character_Ada-Lovelace.md",
+        JSON.stringify(requests[0].body));
+  check("installed key carries the record name",
+        local.isInstalledAs("role", ada.gist_id, "Ada-Lovelace") === true);
+  check("a sibling record is not installed",
+        local.isInstalledAs("role", ada.gist_id, "Grace-Hopper") === false);
+  check("recordless payloads fall back to the gist key",
+        local.isInstalledAs("role", ada.gist_id, "") === true);
+
+  const adaCard = local.card(adaCardArgs);
+  check("the installed record offers uninstall",
+        adaCard.actions.uninstallRole.hidden === false &&
+        adaCard.actions.installRole.hidden === true);
+  const graceCard = local.card(local.itemToCardArgs("characters", grace));
+  check("the sibling record still offers install",
+        graceCard.actions.installRole.hidden === false &&
+        graceCard.actions.uninstallRole.hidden === true);
+
+  await local.uninstallPersona(ada.gist_id, ada.filename);
+  const uninstallReq = requests[requests.length - 1];
+  check("uninstall posts to /api/store/uninstall",
+        uninstallReq.url === "/api/store/uninstall", uninstallReq.url);
+  check("uninstall posts the record name",
+        uninstallReq.body.name === "Ada-Lovelace",
+        JSON.stringify(uninstallReq.body));
+  check("uninstall clears only that record",
+        local.isInstalledAs("persona", ada.gist_id, "Ada-Lovelace") === false &&
+        local.isInstalledAs("role", ada.gist_id, "Ada-Lovelace") === true);
 }
 
 async function main() {
@@ -434,6 +549,29 @@ async function main() {
   check("role tab removed", !browserHtml.includes('id="tabRoles"'));
   check("persona tab removed", !browserHtml.includes('id="tabPersonas"'));
   check("static copy labels are styled", browserHtml.includes(".copyLabel"));
+  // The header Home button used to point at /browser, which is this page, so
+  // it never left the store. It has to return to the dashboard.
+  check("home button returns to the dashboard",
+        /<a href="\/"[^>]*>\s*<i class="fa-solid fa-arrow-left"><\/i> Home/
+          .test(browserHtml),
+        "Home must link to /, not to /browser");
+
+  // One page, one name: the store page is "Browser" at /browser everywhere,
+  // and /browse survives only as a server-side redirect for old bookmarks.
+  console.log("\nstore page naming");
+  const indexHtml = fs.readFileSync(
+    path.join(__dirname, "..", "web", "index.html"), "utf8");
+  const appSource = fs.readFileSync(sourcePath, "utf8");
+  check("the dashboard card opens /browser",
+        /class="homeCard group" href="\/browser"/.test(indexHtml),
+        (indexHtml.match(/class="homeCard group" href="[^"]*"/g) || []).join(" "));
+  check("the dashboard card is called Browser",
+        indexHtml.includes("</i> Browser"));
+  check("no page uses the /browse name",
+        !/\/browse\b/.test(browserHtml) && !/\/browse\b/.test(indexHtml),
+        "rename /browse links to /browser");
+  check("cards fall back to /browser",
+        !/\/browse\b/.test(appSource), "rename the /browse fallback link");
 
   // The page loads web/static/app.js, which is a hand-maintained copy of
   // web/app.js. A forgotten copy would silently ship stale code, so the two

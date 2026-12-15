@@ -34,6 +34,9 @@ from .config import (
     CONTEXT_DIR,
     ROLE_IMAGES_DIR,
     CONTEXT_LIMIT,
+    MIN_CONTEXT_TOKENS,
+    DEFAULT_CONTEXT_TOKENS,
+    clamp_context_tokens,
     GENERATION_OPTIONS,
     AI_PROVIDERS,
     providers,
@@ -58,6 +61,7 @@ from .content import (
     get_opening_scene,
 )
 from .chat_files import get_chat_persona_files, get_chat_role_files
+from .system_prompt import build_system_prompt_for_bot
 from .bot_instance import (
     BotInstance,
     format_context_text,
@@ -136,99 +140,90 @@ async def send_typing_action(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 def build_full_system_prompt(bot: 'BotInstance') -> str:
-    """Build the complete system prompt including role, persona, characters, and scenes."""
-    role_content = get_role_content(bot.current_role)
-    # Inject story writer description in story mode
-    if bot.current_mode == "story":
-        try:
-            from .config import SETTINGS_DIR
-            writer_path = SETTINGS_DIR / "story_mode" / "story_writer.txt"
-            if writer_path.exists():
-                writer_desc = writer_path.read_text(encoding='utf-8').strip()
-                if writer_desc:
-                    role_content += f"\n\nSTORY WRITER: {writer_desc}"
-        except Exception:
-            pass
-    # Inject smut intensity description from settings
+    """Build the complete system prompt including role, persona, characters, and scenes.
+
+    Delegates to ``system_prompt.build_system_prompt`` so the role and persona
+    always come first (identity -> role -> story -> ... -> user persona ->
+    closing reminder) and the rolling history is appended after them.
+    """
+    return build_system_prompt_for_bot(bot)
+
+
+OUTPUT_RESERVE_TOKENS = 4096
+
+
+def reply_token_reserve(bot) -> int:
+    """Tokens held back from the window so the model has room to answer."""
     try:
-        from .config import SETTINGS_DIR
-        intensity_path = SETTINGS_DIR / "intensity_levels" / f"{bot.smut_intensity}.txt"
-        if intensity_path.exists():
-            intensity_desc = intensity_path.read_text(encoding='utf-8').strip()
-            if intensity_desc:
-                role_content += f"\n\nSPICY INTENSITY ({bot.smut_intensity}): {intensity_desc}"
-    
-    except Exception:
-        pass
-    # Include persona if set
-    if bot.current_persona:
-        persona_content = get_persona_content(bot.current_persona)
-        if persona_content:
-            role_content += f"\n\nUSER PERSONA:\n{persona_content}"
-    
-    char_blocks = []
-    for char_name in bot.active_characters:
-        content = get_character_content(char_name, bot.active_story)
-        if content:
-            char_blocks.append(f"--- CHARACTER: {char_name} ---\n{content}")
-    
-    scene_blocks = []
-    for scene_name in bot.active_scenes:
-        if bot.current_mode == "story" and bot.active_story:
-            content = get_element_content(scene_name, bot.active_story)
-        else:
-            content = get_scene_content(scene_name)
-        if content:
-            scene_blocks.append(f"--- SCENE/LOCATION: {scene_name} ---\n{content}")
-    
-    full_system_prompt = role_content
-    if char_blocks:
-        full_system_prompt += "\n\nACTIVE CHARACTERS IN SCENE:\n" + "\n\n".join(char_blocks)
-    
-    if scene_blocks:
-        full_system_prompt += "\n\nCURRENT SCENE SETTING:\n" + "\n\n".join(scene_blocks)
-    
-    if bot.response_length:
-        full_system_prompt += f"\n\nIMPORTANT INSTRUCTION: Your response must be approximately {bot.response_length} words long."
-    
-    return full_system_prompt
+        length = int(getattr(bot, "response_length", 0) or 0)
+    except (TypeError, ValueError):
+        length = 0
+    if length > 0:
+        return max(512, min(8192, int(length * 1.4)))
+    return OUTPUT_RESERVE_TOKENS
 
 
-def truncate_history_by_tokens(history: List[Dict[str, Any]], system_tokens: int, budget: int) -> List[Dict[str, Any]]:
+def _start_on_user_turn(result, history, available, tokens_used):
+    """Moves a truncated window back to a user turn, or drops the orphan turns.
+
+    A payload whose first conversational message is an ``assistant`` turn reads
+    as a prefill/continuation to the model: it keeps writing in that voice
+    instead of answering as the role. Extending back one turn keeps the natural
+    user -> assistant exchange intact; otherwise the orphan turns are dropped.
+    """
+    if not result:
+        return result
+    first_index = next((i for i, msg in enumerate(history) if msg is result[0]), 0)
+    while first_index > 0 and result[0].get("role") != "user":
+        candidate = history[first_index - 1]
+        candidate_tokens = estimate_tokens(candidate.get("content", ""))
+        if tokens_used + candidate_tokens > available:
+            break
+        result.insert(0, candidate)
+        tokens_used += candidate_tokens
+        first_index -= 1
+    while len(result) > 1 and result[0].get("role") != "user":
+        result.pop(0)
+    return result
+
+
+def truncate_history_by_tokens(history: List[Dict[str, Any]], system_tokens: int, budget: int,
+                               reserve_tokens: int = 0) -> List[Dict[str, Any]]:
     """Truncate conversation history to fit within token budget.
-    
+
     Keeps the system prompt implicitly (not in history), walks backward from
-    most recent messages, and always preserves the latest user message.
+    most recent messages, always preserves the latest user message, and never
+    returns a window that starts on an assistant turn.
     """
     if not history:
         return []
-    
-    # Reserve tokens for system prompt + response headroom
-    available = budget - system_tokens
+
+    # Reserve tokens for the system prompt plus the response headroom
+    available = budget - system_tokens - max(0, reserve_tokens)
     if available <= 0:
         # Budget too small for even system prompt; return just latest user msg
         for msg in reversed(history):
             if msg.get("role") == "user":
                 return [msg]
         return [history[-1]] if history else []
-    
+
     result = []
     tokens_used = 0
-    
+
     # Walk backward through history
     for msg in reversed(history):
         content = msg.get("content", "")
         msg_tokens = estimate_tokens(content)
-        
+
         if tokens_used + msg_tokens > available:
             # Stop here, but ensure we keep at least the latest user message
             if not result:
                 return [history[-1]]
             break
-        
+
         result.insert(0, msg)
         tokens_used += msg_tokens
-    
+
     # Ensure latest user message is always included
     if result and result[-1].get("role") != "user":
         # Find latest user message
@@ -237,7 +232,10 @@ def truncate_history_by_tokens(history: List[Dict[str, Any]], system_tokens: int
                 if msg not in result:
                     result.append(msg)
                 break
-    
+
+    if len(result) < len(history):
+        result = _start_on_user_turn(result, history, available, tokens_used)
+
     return result
 
 
@@ -269,7 +267,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.model` / `.m` - List models; `.model N` switches model\n"
         "• `.mf [NAME|n|next|prev]` / `.modelsfiltered` - Filter/select models on any provider\n"
         "• `.think` - Toggle think mode\n"
-        "• `.context [Nk]` / `.c` - Show/set model context size, e.g. `8k`\n\n"
+        "• `.context [Nk]` / `.c` - Show/set the model context window (min `8k`), e.g. `16k`\n\n"
         "*Stories*\n"
         "• `.story select` - List stories; `.story select NAME|N` activates one\n"
         "• `.stories` / `.st` - List stories (story mode only); `.st [N]` selects story\n"
@@ -442,13 +440,9 @@ async def reload_role_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     bot = get_bot(context, update)
-    new_content = get_role_content(bot.current_role)
-
-    # Re-apply persona if active
-    if bot.current_persona:
-        persona_content = get_persona_content(bot.current_persona)
-        if persona_content:
-            new_content += f"\n\nUSER PERSONA:\n{persona_content}"
+    # Rebuild through the shared builder so a reload keeps the same order as the
+    # sent payload: identity -> ROLE -> ... -> USER PERSONA -> closing reminder.
+    new_content = build_full_system_prompt(bot)
 
     if bot.chat_history:
         bot.chat_history[0] = {"role": "system", "content": new_content, "msg_ids": [], "is_command": False}
@@ -815,7 +809,9 @@ async def clear_actions(update: Update, context: ContextTypes.DEFAULT_TYPE):
         bot.chat_history = [bot.chat_history[0]]
     else:
         # No system prompt found, create one and clear history
-        bot.chat_history = [{"role": "system", "content": get_role_content(bot.current_role), "msg_ids": [], "is_command": False}]
+        bot.chat_history = [
+            {"role": "system", "content": build_full_system_prompt(bot), "msg_ids": [], "is_command": False}
+        ]
     bot.save_active_context_and_status()
     bot.rewrite_log_from_history()
 
@@ -960,7 +956,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, inc
                 return  # Stop here; do not send to LLM
 
     if not bot.chat_history:
-        bot.chat_history = [{"role": "system", "content": get_role_content(bot.current_role), "msg_ids": [], "is_command": False}]
+        bot.chat_history = [
+            {"role": "system", "content": build_full_system_prompt(bot), "msg_ids": [], "is_command": False}
+        ]
 
     # Build the full system prompt (role + persona + characters + scenes)
     full_system_prompt = build_full_system_prompt(bot)
@@ -976,7 +974,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, inc
 
     # Token-based history truncation
     history = bot.chat_history[1:]  # Exclude system message from history
-    history_subset = truncate_history_by_tokens(history, system_tokens, bot.context_limit)
+    history_subset = truncate_history_by_tokens(
+        history, system_tokens, bot.context_limit, reserve_tokens=reply_token_reserve(bot)
+    )
 
     if bot.current_mode == "story":
         # Filter: Only narrative assistant responses (not command outputs)
@@ -1053,29 +1053,55 @@ async def toggle_think(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def context_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Sets or shows the LLM model context window (num_ctx). Requires 'k' suffix to set."""
+    """Shows or sets the model context window (num_ctx). Requires 'k' suffix to set.
+
+    There is no separate conversation budget any more: the rolling history is
+    derived from ``num_ctx`` minus the system prompt and the reply headroom, so
+    a window smaller than MIN_CONTEXT_TOKENS is rejected instead of silently
+    dropping the role/persona context from the payload.
+    """
     if update.effective_user.id != get_telegram_user_id():
         return
 
     bot = get_bot(context, update)
+    window = getattr(bot, "context_limit", DEFAULT_CONTEXT_TOKENS)
     if not context.args:
-        ctx_val = bot.generation_options.get("num_ctx", 4096)
-        await reply_and_log(update, f"🧠 Model Context Window (num_ctx): `{ctx_val}`", bot=bot)
+        reserve = reply_token_reserve(bot)
+        await reply_and_log(
+            update,
+            f"🧠 Model Context Window (num_ctx): `{window}` tokens "
+            f"(history budget ≈ `{max(512, window - reserve)}` after reply headroom)",
+            bot=bot,
+        )
         return
 
     val = context.args[0].lower()
     if not val.endswith("k"):
-        await reply_and_log(update, "❌ Error: Context must be specified with 'k' (e.g., 8k, 32k, 128k).", bot=bot)
+        await reply_and_log(update, "❌ Error: Context must be specified with 'k' (e.g., 16k, 32k, 128k).", bot=bot)
         return
 
     try:
         num = int(val[:-1]) * 1024
-        bot.generation_options["num_ctx"] = num
-        bot.context_limit = num
-        bot.save_active_context_and_status()
-        await reply_transient(update, context, f"✅ Model context window set to `{num}` ({val}).")
     except ValueError:
-        await reply_and_log(update, "❌ Error: Invalid number format. Use e.g., 8k.", bot=bot)
+        await reply_and_log(update, "❌ Error: Invalid number format. Use e.g., 16k.", bot=bot)
+        return
+
+    if num < MIN_CONTEXT_TOKENS:
+        await reply_and_log(
+            update,
+            f"❌ Error: Minimum context window is `{MIN_CONTEXT_TOKENS}` "
+            f"({MIN_CONTEXT_TOKENS // 1024}k) - a smaller window pushes the role and persona "
+            "out of the prompt and the model drifts out of character.",
+            bot=bot,
+        )
+        return
+
+    bot.generation_options["num_ctx"] = clamp_context_tokens(num)
+    refresh = getattr(bot, "refresh_system_prompt", None)
+    if callable(refresh):
+        refresh()
+    bot.save_active_context_and_status()
+    await reply_transient(update, context, f"✅ Model context window set to `{num}` ({val}).")
 
 
 async def llmcontext_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1393,7 +1419,9 @@ async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Chat mode: all non-command messages
         history = [m for m in history if not m.get("is_command")]
     
-    history_subset = truncate_history_by_tokens(history, system_tokens, bot.context_limit)
+    history_subset = truncate_history_by_tokens(
+        history, system_tokens, bot.context_limit, reserve_tokens=reply_token_reserve(bot)
+    )
     payload = [{"role": "system", "content": system_prompt}]
     payload.extend(history_subset)
     payload.append({"role": "user", "content": question})
@@ -1488,26 +1516,7 @@ async def role_summary_command(update: Update, context: ContextTypes.DEFAULT_TYP
         await reply_and_log(update, f"❌ Error parsing `roles_recap.json`: {e}", bot=bot)
         return
 
-    role_content = get_role_content(bot.current_role)
-    # Inject story writer description in story mode
-    if bot.current_mode == "story":
-        try:
-            writer_path = SETTINGS_DIR / "story_mode" / "story_writer.txt"
-            if writer_path.exists():
-                writer_desc = writer_path.read_text(encoding='utf-8').strip()
-                if writer_desc:
-                    role_content += f"\n\nSTORY WRITER: {writer_desc}"
-        except Exception:
-            pass
-    # Inject smut intensity description from settings
-    try:
-        intensity_path = SETTINGS_DIR / "intensity_levels" / f"{bot.smut_intensity}.txt"
-        if intensity_path.exists():
-            intensity_desc = intensity_path.read_text(encoding='utf-8').strip()
-            if intensity_desc:
-                role_content += f"\n\nSPICY INTENSITY ({bot.smut_intensity}): {intensity_desc}"
-    except Exception:
-        pass
+    role_content = build_full_system_prompt(bot)
     prompt = f"{instruction_text}\n\nROLE PROFILE CONTENT:\n{role_content}"
 
     await send_typing_action(update, context)
@@ -1845,7 +1854,9 @@ async def recap_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     system_prompt = "Summarize the conversation history as instructed."
     system_tokens = estimate_tokens(system_prompt)
     history = bot.chat_history[1:]  # Exclude system message
-    history_to_recap = truncate_history_by_tokens(history, system_tokens, bot.context_limit)
+    history_to_recap = truncate_history_by_tokens(
+        history, system_tokens, bot.context_limit, reserve_tokens=reply_token_reserve(bot)
+    )
 
     index = 0
     if context.args:
@@ -2798,7 +2809,7 @@ async def open_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not bot.chat_history:
         bot.chat_history.append({
             "role": "system",
-            "content": get_role_content(bot.current_role),
+            "content": build_full_system_prompt(bot),
             "msg_ids": [],
             "is_command": False,
         })

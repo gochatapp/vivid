@@ -4,18 +4,35 @@ let activeContrib = "all";
 let activeTags = [];
 const PAGE_SIZE = 20; // 5 rows x 4 cols
 let currentPage = 1;
-// Installed items are keyed by install target ("role:<gist>" / "persona:<gist>")
-// because one character gist can be installed as a role and as a persona at the
-// same time, so a plain gist-id set could not tell the two apart.
+// Installed items are keyed by install target ("role:<gist>:<name>" /
+// "persona:<gist>:<name>") because one creator pack holds many characters in a
+// single gist: the gist id alone would mark every sibling card as installed, and
+// a character installed as both a role and a persona would be indistinguishable.
+// Records without a filename fall back to the gist-level key.
 let installedSet = new Set();
-function installedKey(kind, gistId) { return `${kind}:${String(gistId || "")}`; }
-function isInstalledAs(kind, gistId) { return installedSet.has(installedKey(kind, gistId)); }
+function installedKey(kind, gistId, record) {
+  const id = String(gistId || "");
+  const name = String(record || "");
+  return name ? `${kind}:${id}:${name}` : `${kind}:${id}`;
+}
+function isInstalledAs(kind, gistId, record) {
+  const id = String(gistId || "");
+  const name = String(record || "");
+  if (name) return installedSet.has(installedKey(kind, id, name));
+  // A record without a filename cannot be told apart from its siblings, so any
+  // install from that gist counts (legacy payloads only).
+  const prefix = `${kind}:${id}:`;
+  for (const key of installedSet) {
+    if (key.startsWith(prefix)) return true;
+  }
+  return installedSet.has(installedKey(kind, id));
+}
 const staticBrowser = new URLSearchParams(window.location.search).get("static") === "1";
 const storeGistId = "4f4cde4c3ff29da02a89a613e039f900";
-// Current store file name first, then the legacy name the gist was published
-// under before the rename.
-const storeDbFileName = "db_chatgo.json";
-const currentStoreOwner = "gochatapp";
+// The store record is the scan index the chatDB scanner publishes
+// (chatDB/scan_data.py). /browser and this page only ever read it - publishing
+// is the scanner's job, so nothing here writes the gist.
+const storeDbFileName = "scan_data.json";
 
 // Copy text to the clipboard with a mobile-safe fallback. The async Clipboard
 // API needs a secure context (https:// or http://localhost) and, on iOS
@@ -186,16 +203,94 @@ function debouncedUpdateSearch() {
   }, 300);
 }
 
-// normalizeStoreText is a no-op kept so the static browser path still parses
-// the store document uniformly; the legacy owner rewrite was removed.
-function normalizeStoreText(text) {
-  return text;
+// The store record is the scan index published by the chatDB scanner:
+//
+//   characters / stories: "<creator gist>:<record file>" -> record
+//   gists:                "<creator gist>" -> {owner, scan metadata}
+//   tag_rank:             optional tag -> section rank map
+//
+// The scanner does not export tag_rank yet, so the server defaults it to {}
+// and the pills fall back to the rating section plus their original order.
+//
+// Records are flattened into the arrays the grid renders, and every card keeps
+// its `filename` so install/uninstall can name the exact record of a creator
+// pack. An array-shaped payload is accepted too, so a cached or older response
+// keeps working.
+const RECORD_NAME_PREFIX = /^(Character|Story)_/;
+
+function storeRecords(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object") return Object.values(value);
+  return [];
+}
+
+// Installed names are the sanitized record slug ("Character_Julie-Sinclair.md"
+// -> "Julie-Sinclair"), mirroring _sanitize_role_name in system/web_server.py so
+// /api/installed names and card names compare equal.
+function installName(value) {
+  let name = String(value || "").trim().replace(/ /g, "_");
+  name = name.replace(/[^A-Za-z0-9_-]/g, "");
+  name = name.replace(/[_-]{2,}/g, "_");
+  return name.replace(/^[_-]+|[_-]+$/g, "").slice(0, 80) || "role";
+}
+
+function recordInstallName(filename) {
+  const name = String(filename || "").trim();
+  if (!name) return "";
+  return installName(name.replace(/\.[^.]+$/, "").replace(RECORD_NAME_PREFIX, ""));
+}
+
+function storeRecordName(record, filename) {
+  return String(
+    record.name || record.charactername || record.storyname
+    || String(filename || "").replace(/\.[^.]+$/, "").replace(RECORD_NAME_PREFIX, "")
+    || ""
+  );
+}
+
+function normalizeStoreRecords(kind, value) {
+  return storeRecords(value)
+    .filter(record => record && typeof record === "object")
+    .map(record => {
+      const filename = String(record.filename || "").trim();
+      const gistId = String(record.gist_id || record.id || "").trim();
+      const item = {
+        gist_id: gistId,
+        id: gistId,
+        filename,
+        owner: String(record.owner || ""),
+        tags: parseTagsField(record.tags),
+        quality: record.quality,
+        // Only trust an explicit thumbnail check; otherwise an adult rating tag
+        // blurs the image and an untagged record shows it (see itemToCardArgs).
+        image_sfw: record.image_sfw,
+        image_url: record.thumb || record.image_url || "",
+        description: record.summary || record.description || record.premise || "",
+        published_at: record.published_at || "",
+        first_seen: record.first_seen || "",
+        last_changed: record.last_changed || "",
+        gist_url: record.url || record.gist_url
+          || (gistId ? `https://gist.github.com/${gistId}` : "")
+      };
+      if (kind === "characters") item.charactername = storeRecordName(record, filename);
+      else item.storyname = storeRecordName(record, filename);
+      return item;
+    });
+}
+
+function normalizeStoreData(payload) {
+  const data = payload && typeof payload === "object" ? payload : {};
+  return {
+    stories: normalizeStoreRecords("stories", data.stories),
+    characters: normalizeStoreRecords("characters", data.characters),
+    tag_rank: data.tag_rank && typeof data.tag_rank === "object" ? data.tag_rank : {}
+  };
 }
 
 async function parseStoreResponse(res, label) {
   const text = await res.text();
   try {
-    return JSON.parse(normalizeStoreText(text));
+    return JSON.parse(text);
   } catch (e) {
     throw new Error("invalid JSON in " + label);
   }
@@ -254,11 +349,11 @@ async function load() {
       const databaseUrl = gist.files[dbFileName].raw_url;
       const storeResponse = await fetch(databaseUrl, { cache: "no-store" });
       if (!storeResponse.ok) throw new Error("HTTP " + storeResponse.status + " loading " + dbFileName);
-      DATA = await parseStoreResponse(storeResponse, dbFileName);
+      DATA = normalizeStoreData(await parseStoreResponse(storeResponse, dbFileName));
     } else {
       const res = await fetch("/api/store", { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status + " loading /api/store");
-      DATA = await parseStoreResponse(res, "/api/store");
+      DATA = normalizeStoreData(await parseStoreResponse(res, "/api/store"));
     }
   } catch (e) {
     grid.textContent = staticBrowser
@@ -267,11 +362,6 @@ async function load() {
         ". Ensure the backend is running and /api/store is accessible.";
     return;
   }
-  DATA = {
-    stories: Array.isArray(DATA.stories) ? DATA.stories : [],
-    characters: Array.isArray(DATA.characters) ? DATA.characters : [],
-    tag_rank: DATA.tag_rank || {}
-  };
   if (!staticBrowser) await refreshInstalled();
   syncSortOptions();
   renderContribs();
@@ -297,11 +387,12 @@ async function refreshInstalled() {
     const res = await fetch("/api/installed", { cache: "no-store" });
     if (res.ok) {
       const json = await res.json();
-      // Character gists can be installed into either target, so track both.
+      // A character record can be installed into either target under the same
+      // name, so the key carries the target as well as gist and record name.
       installedSet = new Set(
         (json.installed || [])
           .filter(x => x.kind === "role" || x.kind === "persona")
-          .map(x => installedKey(x.kind, x.gist_id))
+          .map(x => installedKey(x.kind, x.gist_id, x.name))
           .filter(k => !k.endsWith(":"))
       );
     }
@@ -324,17 +415,21 @@ function syncSortOptions() {
   opt.disabled = !isCharacters;
 }
 
-async function installRole(gistId) {
+async function installItem(kind, gistId, filename) {
+  // The record filename names one character of a creator pack; the server
+  // installs exactly that record instead of "whatever the gist holds first".
+  const body = { kind, gist_id: gistId };
+  if (filename) body.filename = filename;
   try {
     const res = await fetch("/api/store/install", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "role", gist_id: gistId })
+      body: JSON.stringify(body)
     });
     if (res.ok) {
       const result = await res.json();
-      if (!result.ok) throw new Error("The server did not confirm the role installation.");
-      installedSet.add(installedKey("role", gistId));
+      if (!result.ok) throw new Error(`The server did not confirm the ${kind} installation.`);
+      installedSet.add(installedKey(kind, gistId, recordInstallName(filename)));
       if (sortOrder === "installed") render();
       return { ok: true };
     }
@@ -345,36 +440,26 @@ async function installRole(gistId) {
   }
 }
 
-async function installPersona(gistId) {
-  try {
-    const res = await fetch("/api/store/install", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "persona", gist_id: gistId })
-    });
-    if (res.ok) {
-      const result = await res.json();
-      if (!result.ok) throw new Error("The server did not confirm the persona installation.");
-      installedSet.add(installedKey("persona", gistId));
-      if (sortOrder === "installed") render();
-      return { ok: true };
-    }
-    const txt = await res.text();
-    return { ok: false, error: txt || `HTTP ${res.status}` };
-  } catch (e) {
-    return { ok: false, error: String(e) };
-  }
+function installRole(gistId, filename) {
+  return installItem("role", gistId, filename);
 }
 
-async function uninstallRole(gistId) {
+function installPersona(gistId, filename) {
+  return installItem("persona", gistId, filename);
+}
+
+async function uninstallItem(kind, gistId, filename) {
+  const record = recordInstallName(filename);
+  const body = { kind, gist_id: gistId };
+  if (record) body.name = record;
   try {
     const res = await fetch("/api/store/uninstall", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "role", gist_id: gistId })
+      body: JSON.stringify(body)
     });
     if (res.ok) {
-      installedSet.delete(installedKey("role", gistId));
+      installedSet.delete(installedKey(kind, gistId, record));
       if (sortOrder === "installed") render();
       return true;
     }
@@ -387,25 +472,12 @@ async function uninstallRole(gistId) {
   }
 }
 
-async function uninstallPersona(gistId) {
-  try {
-    const res = await fetch("/api/store/uninstall", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "persona", gist_id: gistId })
-    });
-    if (res.ok) {
-      installedSet.delete(installedKey("persona", gistId));
-      if (sortOrder === "installed") render();
-      return true;
-    }
-    const txt = await res.text();
-    alert("Uninstall failed: " + txt);
-    return false;
-  } catch (e) {
-    alert("Uninstall error: " + e);
-    return false;
-  }
+function uninstallRole(gistId, filename) {
+  return uninstallItem("role", gistId, filename);
+}
+
+function uninstallPersona(gistId, filename) {
+  return uninstallItem("persona", gistId, filename);
 }
 
 tabStories.onclick = () => setMode("stories");
@@ -431,9 +503,9 @@ function parseTagsField(t) {
 }
 
 // The content rating lives in the tags, not in the thumbnail check. These four
-// tags are the whole rating section of tag_allowed.txt (they are the entries
-// exported with tag_rank 0), so they are the only tags that can answer
-// "is this SFW or NSFW?". Lowercase for comparison against trimmed tags.
+// tags are the whole rating section of tag_allowed.txt, so they are the only
+// tags that can answer "is this SFW or NSFW?". Lowercase for comparison
+// against trimmed tags.
 const RATING_TAGS = new Set(["sfw", "nsfw", "mature", "18+"]);
 const NSFW_RATING_TAGS = new Set(["nsfw", "mature", "18+"]);
 
@@ -482,14 +554,14 @@ function staticCopyButton({ target, label, payload, title }) {
   return btn;
 }
 
-function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url }) {
+function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url, filename }) {
   const el = tpl.content.cloneNode(true);
   const imgEl = el.querySelector("img");
   const link = el.querySelector(".thumbLink");
   const pretty = prettyTitle(title);
   if (img) {
     imgEl.src = img; imgEl.alt = pretty;
-    if (sfw !== "safe") imgEl.classList.add("is-blurred");
+
     // Handle private/unavailable images gracefully
     imgEl.onerror = () => {
       const d = document.createElement("div");
@@ -583,7 +655,8 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
     .forEach(t => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "pill" + (activeTags.includes(t) ? " on" : "");
+    const isNsfwTag = NSFW_RATING_TAGS.has(String(t).trim().toLowerCase());
+    b.className = "pill" + (isNsfwTag ? " nsfw" : "") + (activeTags.includes(t) ? " on" : "");
     b.textContent = t;
     b.title = "Filter by " + t;
     b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); toggleTag(t); };
@@ -591,13 +664,16 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
   });
   // Open the published gist directly: this app has no /detail page, so the
   // store URL is both the detail view and the install source.
-  link.href = url || (staticBrowser ? "#" : "/browse");
+  link.href = url || (staticBrowser ? "#" : "/browser");
   link.target = "_blank";
 
   // A character is published once but can be installed as either target.
   const installTargets = kind === "characters" ? ["role", "persona"] : [];
   if (installTargets.length && !staticBrowser) {
     const installId = String(id || "");
+    // The record names this card's character inside its creator pack; the
+    // server installs that record, so siblings of the same gist stay untouched.
+    const record = recordInstallName(filename);
     const status = el.querySelector(".installStatus");
     const buttons = {
       role: {
@@ -615,7 +691,7 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
     // Both targets share one status line, so it always reports the whole card
     // instead of only the button that was just clicked.
     const syncCard = () => {
-      const installedTargets = installTargets.filter(t => isInstalledAs(t, installId));
+      const installedTargets = installTargets.filter(t => isInstalledAs(t, installId, record));
       // Reset both pairs first: a single-target card must not leave the other
       // pair's buttons visible.
       ["role", "persona"].forEach(t => {
@@ -655,7 +731,9 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
         status.textContent = `Installing ${t} and image...`;
         status.classList.remove("error");
         status.hidden = false;
-        const result = t === "persona" ? await installPersona(installId) : await installRole(installId);
+        const result = t === "persona"
+          ? await installPersona(installId, filename)
+          : await installRole(installId, filename);
         if (result.ok) {
           syncCard();
         } else {
@@ -672,7 +750,9 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
           "This cannot be undone.";
         if (!window.confirm(msg)) return;
         b.uninstall.disabled = true;
-        const ok = t === "persona" ? await uninstallPersona(installId) : await uninstallRole(installId);
+        const ok = t === "persona"
+          ? await uninstallPersona(installId, filename)
+          : await uninstallRole(installId, filename);
         if (ok) syncCard();
         else b.uninstall.disabled = false;
       };
@@ -691,7 +771,11 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url })
 }
 
 function itemDate(r) {
-  return Date.parse(r.gist_created_at || r.first_seen || r.last_changed || 0) || 0;
+  // Scan records carry published_at; gist_created_at/first_seen/last_changed
+  // keep older payloads (and their "newest" ordering) working.
+  return Date.parse(
+    r.gist_created_at || r.published_at || r.first_seen || r.last_changed || 0
+  ) || 0;
 }
 
 // The SFW/NSFW menu entries read the content rating tags (see isNsfwTagged).
@@ -700,8 +784,9 @@ function itemDate(r) {
 function filteredItems() {
   const byOwner = (r) => activeContrib === "all" || (r.owner || "Unknown") === activeContrib;
   const byInstalled = (r) => sortOrder !== "installed"
-    || isInstalledAs("role", r.gist_id || r.id)
-    || (mode === "characters" && isInstalledAs("persona", r.gist_id || r.id));
+    || isInstalledAs("role", r.gist_id || r.id, recordInstallName(r.filename))
+    || (mode === "characters"
+        && isInstalledAs("persona", r.gist_id || r.id, recordInstallName(r.filename)));
   const byRating = (r) => {
     if (sortOrder === "sfw-stars-date") return !isNsfwTagged(r);
     if (sortOrder === "nsfw-stars-date") return isNsfwTagged(r);
@@ -734,12 +819,21 @@ function filteredItems() {
   return list;
 }
 
+// Scan records carry no thumbnail check, so the rating tags decide the blur: an
+// adult rating tag blurs the image, plain SFW/untagged records show it. An
+// explicit image_sfw (older payloads) always wins.
+function storeSfw(r) {
+  const explicit = String(r.image_sfw || "").trim().toLowerCase();
+  if (explicit) return explicit;
+  return isNsfwTagged(r) ? "unchecked" : "safe";
+}
+
 function itemToCardArgs(kind, r) {
-  const sfw = String(r.image_sfw || "").trim().toLowerCase();
+  const sfw = storeSfw(r);
   if (kind === "characters") {
-    return { kind, id: String(r.gist_id || r.id || ""), title: r.charactername || r.name || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw: sfw || "unchecked", url: r.gist_url };
+    return { kind, id: String(r.gist_id || r.id || ""), filename: r.filename, title: r.charactername || r.name || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw, url: r.gist_url };
   } else {
-    return { kind, id: r.id, title: r.storyname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, sfw: sfw || "unchecked", url: r.gist_url };
+    return { kind, id: r.id, filename: r.filename, title: r.storyname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, sfw, url: r.gist_url };
   }
 }
 

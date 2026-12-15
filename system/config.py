@@ -72,7 +72,32 @@ def get_telegram_user_id() -> int:
         return 0
 
 
-CONTEXT_LIMIT = 4096  # Token budget for conversation history sent to LLM (approximate)
+# The rolling-conversation budget is *derived* from the model context window
+# (``num_ctx``); it is never stored as a second, independent value. Keeping a
+# persisted ``context_limit`` next to ``num_ctx`` is what used to leave the
+# budget at 4096 tokens while the model actually ran with 32768, which silently
+# dropped the opening scene and any earlier role/persona context from the
+# payload. MIN_CONTEXT_TOKENS is the smallest window we accept, so a stale or
+# legacy value can never shrink the prompt back to that size.
+MIN_CONTEXT_TOKENS = 8192
+DEFAULT_CONTEXT_TOKENS = max(
+    MIN_CONTEXT_TOKENS,
+    int(CONFIG.get("OLLAMA_NUM_CTX", 32768) or 32768),
+)
+
+# Backwards-compatible alias: older modules and tests import CONTEXT_LIMIT.
+CONTEXT_LIMIT = DEFAULT_CONTEXT_TOKENS
+
+
+def clamp_context_tokens(value, default: int = DEFAULT_CONTEXT_TOKENS) -> int:
+    """Normalizes a context-window value and enforces the minimum window size."""
+    try:
+        tokens = int(value)
+    except (TypeError, ValueError):
+        return default
+    if tokens <= 0:
+        return default
+    return max(MIN_CONTEXT_TOKENS, tokens)
 
 # Telegram's Bot API rejects a single message longer than 4096 characters with
 # "BadRequest: Message is too long". The limit is counted in UTF-16 units, so
@@ -87,7 +112,7 @@ GENERATION_OPTIONS = {
     "top_p": 0.9,
     "temperature": 0.8,
     "repeat_last_n": 64,
-    "num_ctx": CONFIG.get("OLLAMA_NUM_CTX", 4096)
+    "num_ctx": DEFAULT_CONTEXT_TOKENS,
 }
 
 TELEGRAM_TOKENS = CONFIG.get("TELEGRAM_TOKENS", {})
@@ -322,8 +347,8 @@ def reload_config() -> Dict[str, Any]:
 
     TELEGRAM_USER_ID = int(CONFIG.get("TELEGRAM_USER_ID", TELEGRAM_USER_ID) or 0)
     TELEGRAM_TOKENS = CONFIG.get("TELEGRAM_TOKENS", {}) or {}
-    GENERATION_OPTIONS["num_ctx"] = CONFIG.get(
-        "OLLAMA_NUM_CTX", GENERATION_OPTIONS.get("num_ctx", 4096)
+    GENERATION_OPTIONS["num_ctx"] = clamp_context_tokens(
+        CONFIG.get("OLLAMA_NUM_CTX", GENERATION_OPTIONS.get("num_ctx", DEFAULT_CONTEXT_TOKENS))
     )
 
     new_providers = build_providers_config(CONFIG)
