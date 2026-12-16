@@ -185,7 +185,17 @@ Every LLM prompt is prefixed with a composite System Instruction:
       is converted to JPEG before the ImgBB request, so the Character Generator
       (which produces PNG portraits) and the Story Creator both publish `.jpg`
       thumbnails; transparency is flattened onto white and animated images use
-      their first frame.
+      their first frame. An animated WebP portrait is the exception: it is
+      uploaded untouched as WebP, and saved locally as `.webp`, so the animation
+      survives both. Animated WebP pasted into the Character Generator must
+      already be 450 × 450 px and 10 seconds or shorter (rejected otherwise);
+      image uploads may be up to 5 MB (larger uploads get a 413 error). The
+      preview always starts on the still frame at the 5 second mark
+      (`POST /api/character_gen_image/frame`), so an animation that opens on a
+      fade-in from black does not look like a broken preview; a Play animation
+      button swaps in the full animated WebP when the browser can play it, and
+      when it cannot the 5 second frame stays as the preview. Either way the
+      full animated WebP is what gets saved and uploaded.
 * pychat only writes: no background task, no local index and no GitHub polling.
   A publish is one read of the pack plus one `PATCH`. Discovering and indexing
   published packs belongs to the separate `chatDB` project

@@ -163,6 +163,23 @@ or something similar
 ```bash
 ./zerver.sh
 ```
+
+To run in the background (logs to `nohup.out`, PID tracked in `.zerver.pid`):
+```bash
+./zerver.sh --background
+```
+
+Check whether it is already running (exits 0 when running, 1 when not):
+```bash
+./zerver.sh --status
+```
+
+Stop a running instance:
+```bash
+./zerver.sh --stop
+```
+
+Running `./zerver.sh` or `./zerver.sh --background` while an instance is already running will report the existing PID instead of starting a duplicate.
 ---
 
 ## 💾 Session, Context & Status Management
@@ -207,13 +224,17 @@ NOTE: commands documentation (this section) may not be the most up to date. For 
 ### 🎭 Roles
 - `.role` / `.r` — List available role profiles.
 - `.role [n]` — Switch to a role by index.
+- `.role i` / `.role image` / `.r i` / `.r image` — List all roles with their images. Append `s` or `small` (e.g. `.r i s`) for 250px thumbnails, or `vs` (e.g. `.r i vs`) for 150px thumbnails.
 - `.reload` — Reload the current role's text file from disk (updates the system prompt in history).
 - `.image` — Show images for the current mode: the role image plus the persona image in chat mode, or the story cover plus character images in story mode.
 - `.rs [n]` / `.rolesummary [n]` — Summarize the current role profile using a prompt template from `roles_recap.json`.
 - `.summary r [n]` / `.summary role [n]` — Unified role summary alias (same as `.rs`).
+- `.bio r [n/name]` / `.bio role [n/name]` — Open the gist record for a role (current role if omitted) in the browser and Telegram. Requires the `r`/`role` type parameter so it looks at roles.
 
 ### 👤 Personas (user identity)
 - `.persona` / `.per` — List personas; `.persona [n]` switches persona.
+- `.persona i` / `.persona image` — List all personas with their images. Append `s` or `small` (e.g. `.persona i s`) for 250px thumbnails, or `vs` (e.g. `.persona i vs`) for 150px thumbnails.
+- `.bio p [n/name]` / `.bio persona [n/name]` — Open the gist record for a persona (current persona if omitted). Requires the `p`/`persona` type parameter so it looks at personas.
 - `.summary per [n]` / `.summary persona [n]` — Summarize the active persona using `personas_recap.json`.
 
 ### 👤 Characters

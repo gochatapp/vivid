@@ -48,10 +48,13 @@ from .character_generator import (
 )
 from .character_image import (
     CharacterImageError,
+    IMAGE_UPLOAD_TOO_LARGE_ERROR,
     MAX_IMAGE_UPLOAD_BYTES,
     OUTPUT_SIZE as CHARACTER_IMAGE_OUTPUT_SIZE,
-    character_image_to_jpeg,
+    animation_preview_frame,
+    character_image_for_saving,
     image_bytes_to_jpeg,
+    is_animated_webp,
     process_character_image,
 )
 from .chat_files import (
@@ -819,15 +822,20 @@ async def api_character_gen_tags(request: Request) -> Response:
 
 
 async def api_character_gen_image(request: Request) -> Response:
-    """Validate and resize a Character Generator portrait upload."""
+    """Validate a Character Generator portrait upload.
+
+    Stills are resized to 450 × 450 PNG; animated WebP must already be
+    450 × 450 and at most ten seconds long, and is returned untouched so the
+    original animation is what gets saved and uploaded.
+    """
     if request.content_length and request.content_length > MAX_IMAGE_UPLOAD_BYTES:
-        return web.json_response({"error": "Image uploads must be 25 MB or smaller."}, status=413)
+        return web.json_response({"error": IMAGE_UPLOAD_TOO_LARGE_ERROR}, status=413)
 
     image_data = bytearray()
     async for chunk in request.content.iter_chunked(64 * 1024):
         image_data.extend(chunk)
         if len(image_data) > MAX_IMAGE_UPLOAD_BYTES:
-            return web.json_response({"error": "Image uploads must be 25 MB or smaller."}, status=413)
+            return web.json_response({"error": IMAGE_UPLOAD_TOO_LARGE_ERROR}, status=413)
     if not image_data:
         return web.json_response({"error": "Choose an image to upload."}, status=400)
 
@@ -847,6 +855,35 @@ async def api_character_gen_image(request: Request) -> Response:
             "X-Original-Height": str(height),
             "Cache-Control": "no-store",
         },
+    )
+
+
+async def api_character_gen_image_frame(request: Request) -> Response:
+    """Return the still preview frame of a pasted animated WebP.
+
+    The Character Generator previews this PNG when the browser cannot play
+    the animation; the animated WebP itself is still what gets saved.
+    """
+    if request.content_length and request.content_length > MAX_IMAGE_UPLOAD_BYTES:
+        return web.json_response({"error": IMAGE_UPLOAD_TOO_LARGE_ERROR}, status=413)
+
+    image_data = bytearray()
+    async for chunk in request.content.iter_chunked(64 * 1024):
+        image_data.extend(chunk)
+        if len(image_data) > MAX_IMAGE_UPLOAD_BYTES:
+            return web.json_response({"error": IMAGE_UPLOAD_TOO_LARGE_ERROR}, status=413)
+    if not image_data:
+        return web.json_response({"error": "Choose an image to upload."}, status=400)
+
+    try:
+        frame = animation_preview_frame(bytes(image_data))
+    except CharacterImageError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+    return web.Response(
+        body=frame,
+        content_type="image/png",
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -1028,7 +1065,11 @@ async def api_roles_save(request: Request) -> Response:
 
 
 async def api_character_gen_save_local(request: Request) -> Response:
-    """Save a generated character definition and JPEG as a local role/persona."""
+    """Save a generated character definition and portrait as a local role/persona.
+
+    The portrait is a JPEG for stills and an animated WebP (saved as ``.webp``)
+    when the pasted image was an animation.
+    """
     try:
         data = await request.json()
     except (ValueError, UnicodeDecodeError, web.HTTPBadRequest):
@@ -1058,9 +1099,9 @@ async def api_character_gen_save_local(request: Request) -> Response:
     except (ValueError, binascii.Error):
         return web.json_response({"error": "image_base64 must contain valid base64"}, status=400)
     if len(image_data) > MAX_IMAGE_UPLOAD_BYTES:
-        return web.json_response({"error": "Image uploads must be 25 MB or smaller."}, status=413)
+        return web.json_response({"error": IMAGE_UPLOAD_TOO_LARGE_ERROR}, status=413)
     try:
-        jpeg_data = character_image_to_jpeg(image_data)
+        portrait_data, portrait_ext = character_image_for_saving(image_data)
     except CharacterImageError as exc:
         return web.json_response({"error": str(exc)}, status=400)
 
@@ -1069,7 +1110,7 @@ async def api_character_gen_save_local(request: Request) -> Response:
         safe_name += "!" + gist_id
     directory = CHAT_PERSONAS_DIR if content_type == "persona" else CHAT_ROLES_DIR
     markdown_path = directory / f"{safe_name}.md"
-    image_path = directory / f"{safe_name}.jpg"
+    image_path = directory / f"{safe_name}{portrait_ext}"
     scene_path = directory / f"{safe_name}+opening_scene.md"
     if (directory / f"{safe_name}.txt").exists():
         return web.json_response(
@@ -1078,7 +1119,7 @@ async def api_character_gen_save_local(request: Request) -> Response:
         )
     files_to_write = [
         (markdown_path, text),
-        (image_path, jpeg_data),
+        (image_path, portrait_data),
     ]
     if content_type == "role" and opening_scene:
         files_to_write.append((scene_path, opening_scene))
@@ -1755,7 +1796,9 @@ async def _imgbb_upload_base64(
 
     The image is normalised to JPEG first: the Character Generator produces PNG
     portraits and the Story Creator expects JPG thumbnails, but ImgBB is the
-    public host for both (and for role images), so every upload is converted.
+    public host for both (and for role images). An animated WebP is the one
+    exception: it is uploaded untouched so the public thumbnail keeps its
+    animation.
     """
     api_key = get_imgbb_api_key().strip()
     if not api_key:
@@ -1776,13 +1819,16 @@ async def _imgbb_upload_base64(
     except (binascii.Error, ValueError) as exc:
         raise RuntimeError("The image data was not valid base64.") from exc
     try:
-        jpeg_data = image_bytes_to_jpeg(image_data)
+        if is_animated_webp(image_data):
+            upload_data = image_data
+        else:
+            upload_data = image_bytes_to_jpeg(image_data)
     except CharacterImageError as exc:
         raise RuntimeError(str(exc)) from exc
 
     form = aiohttp.FormData()
     form.add_field("key", api_key)
-    form.add_field("image", base64.b64encode(jpeg_data).decode("ascii"))
+    form.add_field("image", base64.b64encode(upload_data).decode("ascii"))
     if name:
         form.add_field("name", str(name)[:64])
 
@@ -2447,6 +2493,7 @@ def create_web_app() -> web.Application:
     app.router.add_post("/api/character_gen_details", api_character_gen_details)
     app.router.add_get("/api/character_gen_tags", api_character_gen_tags)
     app.router.add_post("/api/character_gen_image", api_character_gen_image)
+    app.router.add_post("/api/character_gen_image/frame", api_character_gen_image_frame)
     app.router.add_post("/api/imgbb/upload", api_imgbb_upload)
     app.router.add_post("/api/roles/image_upload", api_role_image_upload)
     app.router.add_post("/api/roles/save", api_roles_save)

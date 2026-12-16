@@ -116,6 +116,9 @@ function makeCardElement() {
   body.className = "body";
   const name = new StubEl("h2");
   name.className = "name";
+  const occupation = new StubEl("div");
+  occupation.className = "occupation";
+  occupation.hidden = true;
   const row = new StubEl("div");
   row.className = "stars-row";
   const stars = new StubEl("div");
@@ -141,7 +144,7 @@ function makeCardElement() {
 
   link.appendChild(img);
   row.appendChild(stars);
-  body.append(name, row, desc, tags, actions);
+  body.append(name, occupation, row, desc, tags, actions);
   actions.append(installBtnRole, installBtnPersona, installStatus,
     uninstallBtnRole, uninstallBtnPersona);
   card.append(link, body);
@@ -150,6 +153,7 @@ function makeCardElement() {
     "img": img,
     ".thumbLink": link,
     ".name": name,
+    ".occupation": occupation,
     ".stars": stars,
     ".stars-row": row,
     ".desc": desc,
@@ -161,6 +165,7 @@ function makeCardElement() {
     ".uninstallBtnPersona": uninstallBtnPersona
   };
   card.body = body;
+  card.occupation = occupation;
   card.row = row;
   card.stars = stars;
   card.actions = {
@@ -535,6 +540,70 @@ async function runFile(scriptPath) {
   check("uninstall clears only that record",
         local.isInstalledAs("persona", ada.gist_id, "Ada-Lovelace") === false &&
         local.isInstalledAs("role", ada.gist_id, "Ada-Lovelace") === true);
+
+  // scan_data.json exports no occupation, so a character card resolves it from
+  // the record markdown's "Occupation:" profile line.
+  console.log("\ncharacter occupation");
+  const profileRecord = "## Character Profile\n\nName: Mira Vale\nOccupation: Freelance graphic designer\nLiving Situation: Roommate\n";
+  check("occupation is read from the record profile line",
+        local.parseOccupation(profileRecord) === "Freelance graphic designer",
+        local.parseOccupation(profileRecord));
+  check("a record without an occupation line yields nothing",
+        local.parseOccupation("Name: Nobody\nCurrent Goal: Sleep\n") === "",
+        local.parseOccupation("Name: Nobody\n"));
+  check("occupation parsing tolerates odd casing and spacing",
+        local.parseOccupation("occupation : Barista ") === "Barista",
+        local.parseOccupation("occupation : Barista "));
+
+  const occCard = local.card({ ...ITEM, kind: "characters", occupation: "Barista" });
+  check("character card renders the occupation under the name",
+        occCard.occupation.textContent === "Barista" &&
+        occCard.occupation.hidden === false,
+        occCard.occupation.textContent);
+  check("occupation sits between the name and the stars",
+        occCard.body.children.indexOf(occCard.occupation) ===
+        occCard.body.children.indexOf(occCard.querySelector(".name")) + 1);
+  const noOccCard = local.card({ ...ITEM, kind: "characters" });
+  check("a character without an occupation keeps the line hidden",
+        noOccCard.occupation.hidden === true && noOccCard.occupation.textContent === "",
+        noOccCard.occupation.textContent);
+
+  const occFetches = [];
+  local.fetch = async (url) => {
+    occFetches.push(String(url));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+      text: async () => "## Character Profile\n\nOccupation: Dock worker\n"
+    };
+  };
+  const storyWithRecord = local.card({
+    ...ITEM,
+    kind: "stories",
+    occupation: "Dock worker",
+    raw_url: "https://example.test/Story.md"
+  });
+  await tick();
+  check("story cards never show or fetch an occupation",
+        storyWithRecord.occupation.hidden === true && occFetches.length === 0,
+        "hidden=" + storyWithRecord.occupation.hidden + " fetches=" + occFetches.length);
+
+  const recordUrl = "https://example.test/Character_Mira-Vale.md";
+  const fetchedA = local.card({ ...ITEM, kind: "characters", raw_url: recordUrl });
+  const fetchedB = local.card({ ...ITEM, kind: "characters", raw_url: recordUrl });
+  await tick();
+  check("occupation is fetched from the record markdown",
+        fetchedA.occupation.textContent === "Dock worker" &&
+        fetchedA.occupation.hidden === false,
+        fetchedA.occupation.textContent);
+  check("the same record is fetched once and shared",
+        fetchedB.occupation.textContent === "Dock worker" && occFetches.length === 1,
+        fetchedB.occupation.textContent + " fetches=" + occFetches.join(", "));
+  const cachedCard = local.card({ ...ITEM, kind: "characters", raw_url: recordUrl });
+  check("later cards resolve the occupation without refetching",
+        cachedCard.occupation.textContent === "Dock worker" && occFetches.length === 1,
+        cachedCard.occupation.textContent + " fetches=" + occFetches.length);
 }
 
 async function main() {
@@ -549,6 +618,13 @@ async function main() {
   check("role tab removed", !browserHtml.includes('id="tabRoles"'));
   check("persona tab removed", !browserHtml.includes('id="tabPersonas"'));
   check("static copy labels are styled", browserHtml.includes(".copyLabel"));
+  // The occupation subtitle sits directly under the character name.
+  const nameIdx = browserHtml.indexOf('<h2 class="name"></h2>');
+  const occIdx = browserHtml.indexOf('<div class="occupation" hidden></div>');
+  check("the card template places an occupation line under the name",
+        nameIdx > 0 && occIdx > nameIdx,
+        "occupation element missing or above the name");
+  check("the occupation line is styled", browserHtml.includes(".card .occupation"));
   // The header Home button used to point at /browser, which is this page, so
   // it never left the store. It has to return to the dashboard.
   check("home button returns to the dashboard",

@@ -61,6 +61,12 @@ from .content import (
     get_opening_scene,
 )
 from .chat_files import get_chat_persona_files, get_chat_role_files
+from .thumbnails import (
+    SMALL_IMAGE_MAX_DIM,
+    VERY_SMALL_IMAGE_MAX_DIM,
+    make_small_image,
+)
+from . import bio_link
 from .system_prompt import build_system_prompt_for_bot
 from .bot_instance import (
     BotInstance,
@@ -251,15 +257,16 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "*Help and roles*\n"
         "• `.help` / `.h` - Show this command list\n"
         "• `.role` / `.r` - List roles; `.role N` switches role\n"
-        "• `.role i` / `.role image` / `.r i` / `.r image` - List all roles with their images\n"
+        f"• `.role i` / `.role image` / `.r i` / `.r image` - List all roles with their images (add `s`/`small` for {SMALL_IMAGE_MAX_DIM}px, e.g. `.r i s`, or `vs` for {VERY_SMALL_IMAGE_MAX_DIM}px, e.g. `.r i vs`)\n"
         "• `.reload` - Reload current role; `.image` - Show role/persona images (chat) or story/character images (story)\n"
         "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
         "• `.roles` - List all available roles (chat mode only)\n"
+        "• `.bio r|role [N|NAME]` / `.bio p|persona [N|NAME]` - Open the gist record for a role or persona (defaults to the current one)\n"
         "• `.open` - Load opening scene for current role into the conversation (spoken as a voice note when voice mode is on)\n\n"
         "• `.web` - Show the Vivid web dashboard link\n\n"
         "*Personas (user identity)*\n"
         "• `.persona` / `.per` - List personas; `.persona N` switches persona\n"
-        "• `.persona i` / `.persona image` - List all personas with their images\n"
+        f"• `.persona i` / `.persona image` - List all personas with their images (add `s`/`small` for {SMALL_IMAGE_MAX_DIM}px, e.g. `.persona i s`, or `vs` for {VERY_SMALL_IMAGE_MAX_DIM}px, e.g. `.persona i vs`)\n"
         "• `.persona clear` - Clear current persona\n"
         "• `.summary per [N]` / `.summary persona [N]` - Summarize the active persona\n\n"
         "*Providers and models*\n"
@@ -490,7 +497,7 @@ async def role_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Handle .role i - list all roles with their images (same as .role image)
     if context.args[0].lower() in ["i", "image"]:
-        await list_roles_with_images(update, context)
+        await list_roles_with_images(update, context, max_dim=small_image_max_dim(context.args))
         return
 
     try:
@@ -510,13 +517,60 @@ async def role_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply_and_log(update, "❌ Use `.role [number]`", bot=bot)
 
 
-async def show_role_image(update: Update, context: ContextTypes.DEFAULT_TYPE, role_name: str):
-    """Display the image associated with a role, if it exists."""
+SMALL_IMAGE_FLAGS = ("s", "small")
+VERY_SMALL_IMAGE_FLAGS = ("vs", "verysmall")
+
+
+def small_image_max_dim(args) -> Optional[int]:
+    """Target longest side for `.r i s` / `.r i small` / `.r i vs`; None for full size."""
+    if len(args) < 2:
+        return None
+    flag = str(args[1]).lower()
+    if flag in VERY_SMALL_IMAGE_FLAGS:
+        return VERY_SMALL_IMAGE_MAX_DIM
+    if flag in SMALL_IMAGE_FLAGS:
+        return SMALL_IMAGE_MAX_DIM
+    return None
+
+
+def wants_small_images(args) -> bool:
+    """True when `.r i s` / `.r i small` / `.r i vs` (or `.persona ...`) asked for smaller images."""
+    return small_image_max_dim(args) is not None
+
+
+async def send_small_image(message, media_path: Path, caption: Optional[str] = None,
+                           max_dim: int = SMALL_IMAGE_MAX_DIM) -> bool:
+    """Sends a downscaled copy of an image as a photo. Returns False if it cannot be shrunk."""
+    small = make_small_image(media_path, max_dim=max_dim)
+    if not small:
+        return False
+    data, filename = small
+    try:
+        await message.reply_photo(
+            photo=InputFile(io.BytesIO(data), filename=filename),
+            caption=caption,
+        )
+        return True
+    except Exception as e:
+        print(f"⚠️ Failed to send small image {media_path.name}: {e}")
+        return False
+
+
+async def show_role_image(update: Update, context: ContextTypes.DEFAULT_TYPE, role_name: str,
+                          max_dim: Optional[int] = None):
+    """Display the image associated with a role, if it exists.
+
+    Passing ``max_dim`` sends a downscaled copy (`.r i s` / `.r i vs`).
+    """
     bot = get_bot(context, update)
-    for ext in [".jpg", ".jpeg", ".png", ".mp4", ".webp"]:
+    # In small mode prefer still images that can be shrunk over an MP4.
+    extensions = [".jpg", ".jpeg", ".png", ".webp", ".mp4"] if max_dim else [".jpg", ".jpeg", ".png", ".mp4", ".webp"]
+    for ext in extensions:
         media_path = ROLE_IMAGES_DIR / f"{role_name}{ext}"
         if media_path.exists():
             try:
+                if max_dim and await send_small_image(update.message, media_path, max_dim=max_dim):
+                    return
                 with open(media_path, 'rb') as media:
                     if ext == ".mp4":
                         await update.message.reply_video(video=media)
@@ -529,13 +583,20 @@ async def show_role_image(update: Update, context: ContextTypes.DEFAULT_TYPE, ro
     await reply_and_log(update, f"🖼️ No image found for role `{display_name}`.", bot=bot)
 
 
-async def show_persona_image(update: Update, context: ContextTypes.DEFAULT_TYPE, persona_name: str):
-    """Display the image associated with a persona, if it exists."""
+async def show_persona_image(update: Update, context: ContextTypes.DEFAULT_TYPE, persona_name: str,
+                             max_dim: Optional[int] = None):
+    """Display the image associated with a persona, if it exists.
+
+    Passing ``max_dim`` sends a downscaled copy (`.persona i s` / `.persona i vs`).
+    """
     bot = get_bot(context, update)
-    for ext in [".jpg", ".jpeg", ".png"]:
+    # Animated WebP portraits are included so `.persona` finds them too.
+    for ext in [".jpg", ".jpeg", ".png", ".webp"]:
         img_path = CHAT_PERSONAS_DIR / f"{persona_name}{ext}"
         if img_path.exists():
             try:
+                if max_dim and await send_small_image(update.message, img_path, max_dim=max_dim):
+                    return
                 with open(img_path, 'rb') as photo:
                     await update.message.reply_photo(photo=photo)
                 return
@@ -546,7 +607,8 @@ async def show_persona_image(update: Update, context: ContextTypes.DEFAULT_TYPE,
     await reply_and_log(update, f"🖼️ No image found for persona `{display_name}`.", bot=bot)
 
 
-async def list_personas_with_images(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def list_personas_with_images(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                                    max_dim: Optional[int] = None):
     """Lists all personas with their images - name then image for each."""
     bot = get_bot(context, update)
     persona_files = get_chat_persona_files(CHAT_PERSONAS_DIR)
@@ -567,7 +629,7 @@ async def list_personas_with_images(update: Update, context: ContextTypes.DEFAUL
         await reply_and_log(update, f"{i+1}. `{display_name}` {indicator}", bot=bot)
 
         # Send the image immediately after
-        await show_persona_image(update, context, p_stem)
+        await show_persona_image(update, context, p_stem, max_dim=max_dim)
 
 
 async def persona_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -599,7 +661,7 @@ Usage:
 
     # Handle .persona i / image - show personas with images
     if context.args[0].lower() in ["i", "image"]:
-        await list_personas_with_images(update, context)
+        await list_personas_with_images(update, context, max_dim=small_image_max_dim(context.args))
         return
 
     # Handle .persona clear - clear current persona
@@ -628,8 +690,12 @@ Usage:
         await reply_and_log(update, "❌ Use `.persona [number]`, `.persona i`, or `.persona clear`", bot=bot)
 
 
-async def list_roles_with_images(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """List all available roles with their images (each role name shown with its image as caption)."""
+async def list_roles_with_images(update: Update, context: ContextTypes.DEFAULT_TYPE,
+                                 max_dim: Optional[int] = None):
+    """List all available roles with their images (each role name shown with its image as caption).
+
+    Passing ``max_dim`` sends downscaled copies (`.r i s` / `.r i vs`).
+    """
     if update.effective_user.id != get_telegram_user_id():
         return
 
@@ -640,6 +706,9 @@ async def list_roles_with_images(update: Update, context: ContextTypes.DEFAULT_T
         await reply_and_log(update, "📭 No roles found.", bot=bot)
         return
 
+    # In small mode prefer still images that can be shrunk over an MP4.
+    extensions = [".jpg", ".jpeg", ".png", ".webp", ".mp4"] if max_dim else [".jpg", ".jpeg", ".png", ".mp4", ".webp"]
+
     # Send each role with its image as caption (no separate text list)
     for i, f in enumerate(role_files):
         display_name = format_role_display(f.stem)
@@ -648,10 +717,13 @@ async def list_roles_with_images(update: Update, context: ContextTypes.DEFAULT_T
 
         # Check for image
         image_found = False
-        for ext in [".jpg", ".jpeg", ".png", ".mp4", ".webp"]:
+        for ext in extensions:
             media_path = ROLE_IMAGES_DIR / f"{f.stem}{ext}"
             if media_path.exists():
                 try:
+                    if max_dim and await send_small_image(update.message, media_path, caption, max_dim=max_dim):
+                        image_found = True
+                        break
                     with open(media_path, 'rb') as media:
                         if ext == ".mp4":
                             await update.message.reply_video(video=media, caption=caption)
@@ -2775,6 +2847,181 @@ async def web_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+BIO_TYPE_ALIASES = {
+    "r": "role",
+    "role": "role",
+    "p": "persona",
+    "persona": "persona",
+}
+
+BIO_USAGE = (
+    "📇 **Bio**\n"
+    "Usage: `.bio <r|role> [N|NAME]` or `.bio <p|persona> [N|NAME]`\n"
+    "The type parameter (`r`/`role` or `p`/`persona`) tells `.bio` which "
+    "definition to look up.\n"
+    "Examples: `.bio r` (current role), `.bio p` (current persona), "
+    "`.bio 2 p`, `.bio Alice r`, `.bio role 3`"
+)
+
+
+def _parse_bio_args(tokens):
+    """Return ``(kind, target)`` for ``.bio`` tokens, or ``(None, None)``."""
+    aliases = BIO_TYPE_ALIASES
+    first = aliases.get(tokens[0].casefold())
+    last = aliases.get(tokens[-1].casefold()) if len(tokens) > 1 else None
+    if first and not last:
+        return first, " ".join(tokens[1:]).strip()
+    if last:
+        return last, " ".join(tokens[:-1]).strip()
+    if first:
+        return first, ""
+    return None, None
+
+
+def _find_bio_definition(files, token):
+    """Find a role/persona file by index, exact name, or unique prefix."""
+    token = str(token or "").strip()
+    if not token:
+        return None
+    if token.isdigit():
+        index = int(token) - 1
+        return files[index] if 0 <= index < len(files) else None
+
+    wanted = bio_link.compact_name(token)
+    if not wanted:
+        return None
+
+    exact = []
+    prefix = []
+    for path in files:
+        base = path.stem.split("!", 1)[0]
+        names = [
+            path.stem,
+            base,
+            base.replace("_", " ").replace("-", " "),
+            format_role_display(path.stem),
+        ]
+        keys = [bio_link.compact_name(name) for name in names]
+        keys = [key for key in keys if key]
+        if wanted in keys:
+            exact.append(path)
+        elif any(key.startswith(wanted) for key in keys):
+            prefix.append(path)
+    if len(exact) == 1:
+        return exact[0]
+    if not exact and len(prefix) == 1:
+        return prefix[0]
+    return None
+
+
+def _bio_match_names(stem, path=None):
+    """Names a gist record may use for an installed definition."""
+    base = stem.split("!", 1)[0]
+    names = [
+        base,
+        base.replace("_", " ").replace("-", " "),
+        format_role_display(stem),
+    ]
+    if path is not None:
+        try:
+            head = path.read_text(encoding="utf-8", errors="ignore")[:1200]
+            match = re.search(r"^\s*Name\s*:\s*(.+)$", head, re.MULTILINE | re.IGNORECASE)
+            if match:
+                names.append(match.group(1).strip())
+        except Exception:
+            pass
+    return names
+
+
+async def bio_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Open the gist record for a role or persona in the browser and chat.
+
+    Usage: ``.bio <r|role> [N|NAME]`` / ``.bio <p|persona> [N|NAME]``
+    (``.bio [N|NAME] r|role|p|persona`` is accepted too).
+    """
+    if update.effective_user.id != get_telegram_user_id():
+        return
+
+    bot = get_bot(context, update)
+    args = getattr(context, "args", None) or []
+    tokens = [str(arg).strip() for arg in args if str(arg).strip()]
+    if not tokens:
+        await reply_and_log(update, BIO_USAGE, bot=bot)
+        return
+
+    kind, target = _parse_bio_args(tokens)
+    if not kind:
+        await reply_and_log(
+            update,
+            "❌ `.bio` needs a type parameter: `r`/`role` or `p`/`persona`.\n\n"
+            + BIO_USAGE,
+            bot=bot,
+        )
+        return
+
+    if kind == "role":
+        files = get_chat_role_files(CHAT_ROLES_DIR)
+        current = bot.current_role
+        label = "Role"
+        list_cmd = ".role"
+    else:
+        files = get_chat_persona_files(CHAT_PERSONAS_DIR)
+        current = bot.current_persona
+        label = "Persona"
+        list_cmd = ".persona"
+
+    if target:
+        path = _find_bio_definition(files, target)
+        if path is None:
+            await reply_and_log(
+                update,
+                f"❌ {label} `{target}` not found. "
+                f"Use `{list_cmd}` to see available {kind}s.",
+                bot=bot,
+            )
+            return
+        stem = path.stem
+    else:
+        if not current:
+            await reply_and_log(
+                update,
+                f"❌ No active {kind}. Use `{list_cmd}` to select one or pass "
+                f"a name/number: `.bio {kind} [N|NAME]`.",
+                bot=bot,
+            )
+            return
+        stem = current
+        path = next((item for item in files if item.stem == stem), None)
+
+    display_name = format_role_display(stem)
+    gist_id = bio_link.installed_gist_id(stem)
+    if not gist_id:
+        await reply_and_log(
+            update,
+            f"📇 **{label}: {display_name}**\n"
+            f"`{display_name}` is a local {kind} with no gist record to open.",
+            bot=bot,
+        )
+        return
+
+    record_file = await bio_link.resolve_record_file(
+        gist_id, _bio_match_names(stem, path), kind
+    )
+    url = bio_link.build_gist_url(gist_id, record_file)
+    opened = bio_link.open_in_browser(url)
+
+    lines = [f"📇 **{label}: {display_name}**"]
+    if record_file:
+        lines.append(f"Record: `{record_file}`")
+    lines.append(url)
+    lines.append(
+        "Opened in your browser."
+        if opened
+        else "Could not open a browser automatically - open the link above."
+    )
+    await reply_and_log(update, "\n".join(lines), bot=bot)
+
+
 async def open_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Loads the opening scene for the current role, displays it to the user,
@@ -2875,6 +3122,7 @@ LAZY_COMMAND_MAP = {
     "element": element_command, "el": element_command,
     "install": install_command,
     "open": open_command,
+    "bio": bio_command,
     "web": web_command,
 }
 
@@ -2973,6 +3221,7 @@ def setup_handlers(app: Application):
     app.add_handler(PrefixHandler(".", "el", element_command))
     app.add_handler(PrefixHandler(".", "install", install_command))
     app.add_handler(PrefixHandler(".", "open", open_command))
+    app.add_handler(PrefixHandler(".", "bio", bio_command))
     app.add_handler(PrefixHandler(".", "web", web_command))
     app.add_handler(PrefixHandler(".", "spicy", spicy_command))
     app.add_handler(MessageHandler(filters.Regex(r"^\.help(\s|$)"), help_command))

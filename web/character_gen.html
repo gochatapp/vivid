@@ -609,17 +609,22 @@
               <input id="imageFileInput" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="hidden" />
             </div>
             <div class="flex flex-wrap items-center gap-2 sm:ml-auto">
-              <span class="text-[11px] text-slate-400">Images resized to 450 × 450 px</span>
+              <span class="text-[11px] text-slate-400">Still images resized to 450 × 450 px</span>
               <button id="copyImageButton" type="button" disabled class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed">Copy image</button>
               <button id="downloadImageButton" type="button" disabled class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed">Download PNG</button>
               <button id="clearImageButton" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition">Clear</button>
             </div>
           </div>
           <div id="imageDropArea" class="rounded-xl border-2 border-dashed border-slate-700 px-4 py-5 text-center text-xs text-slate-400 transition-colors" role="button" tabindex="0" aria-label="Drop or paste a square image to upload">
-            Drag &amp; drop a square JPG, JPEG, PNG, or WebP here, or press Ctrl+V (⌘V on Mac) anywhere on this page — it will be resized automatically. Animated WebP must be 5 seconds or shorter; files may be up to 25 MB.
+            Drag &amp; drop a square JPG, JPEG, PNG, or WebP here, or press Ctrl+V (⌘V on Mac) anywhere on this page — stills are resized to 450 × 450 automatically. Animated WebP must already be 450 × 450 px and 10 seconds or shorter; files may be up to 5 MB.
           </div>
           <div id="imagePreviewContainer" class="hidden rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-center">
-            <img id="imagePreview" alt="Resized character portrait preview" class="mx-auto rounded-lg" />
+            <img id="imagePreview" alt="Resized character portrait preview" class="mx-auto rounded-lg" style="background-image: repeating-conic-gradient(#334155 0% 25%, #1e293b 0% 50%); background-size: 16px 16px;" />
+            <div class="mt-2 flex items-center justify-center">
+              <button id="toggleAnimationButton" type="button" class="hidden px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition">
+                <i class="fa-solid fa-play" aria-hidden="true"></i> Play animation
+              </button>
+            </div>
             <p id="imageMeta" class="mt-2 text-[11px] text-slate-400"></p>
           </div>
           <p id="imageStatus" class="text-xs text-slate-400" role="status" aria-live="polite"></p>
@@ -865,6 +870,7 @@
     const imageDropArea = document.getElementById("imageDropArea");
     const imagePreviewContainer = document.getElementById("imagePreviewContainer");
     const imagePreview = document.getElementById("imagePreview");
+    const toggleAnimationButton = document.getElementById("toggleAnimationButton");
     const imageMeta = document.getElementById("imageMeta");
     const imageStatus = document.getElementById("imageStatus");
     const copyImageButton = document.getElementById("copyImageButton");
@@ -895,7 +901,16 @@
     let openingSceneUndoValue = null;
     let processedImageBlob = null;
     let processedImageUrl = "";
+    let previewFrameUrl = "";
+    let processedImageAnimated = false;
+    let processedImageMeta = "";
+    let canPlayImageAnimation = false;
+    let animationPlaying = false;
     let imageProcessRequest = 0;
+    let animatedWebpSupportPromise = null;
+    // Tiny two-frame 4 × 4 WebP used to probe whether this browser plays
+    // animated WebP inside an <img>.
+    const ANIMATED_WEBP_PROBE = "data:image/webp;base64,UklGRsQAAABXRUJQVlA4WAoAAAACAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GSgAAAAAAAAAAAAMAAAMAAGQAAAJWUDggMgAAADABAJ0BKgQABAABQCYloAADcAD+8ut///mwP/bz/wR6Af//0uD//pcH//S4P/SkAAAAQU5NRkYAAAAAAAAAAAADAAADAABkAAAAVlA4IC4AAAA0AQCdASoEAAQAAAAmJaAAA3AA/vtV4///S4P/+lwf/9Lg/9Lg//rV5Vesq6AA";
     const llmConfigCookieName = "characterGenLlm";
 
     function readLlmConfigCookie() {
@@ -965,7 +980,14 @@
       imageProcessRequest += 1;
       if (processedImageUrl) URL.revokeObjectURL(processedImageUrl);
       processedImageUrl = "";
+      if (previewFrameUrl) URL.revokeObjectURL(previewFrameUrl);
+      previewFrameUrl = "";
       processedImageBlob = null;
+      processedImageAnimated = false;
+      processedImageMeta = "";
+      canPlayImageAnimation = false;
+      animationPlaying = false;
+      toggleAnimationButton.classList.add("hidden");
       imagePreview.removeAttribute("src");
       imagePreviewContainer.classList.add("hidden");
       imageMeta.textContent = "";
@@ -976,10 +998,113 @@
       setImageStatus("Image cleared.", false);
     }
 
+    function browserSupportsAnimatedWebp() {
+      if (animatedWebpSupportPromise) return animatedWebpSupportPromise;
+      animatedWebpSupportPromise = new Promise((resolve) => {
+        let settled = false;
+        const finish = (supported) => {
+          if (settled) return;
+          settled = true;
+          resolve(supported);
+        };
+        const image = new Image();
+        const sample = () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 8;
+          canvas.height = 8;
+          const context = canvas.getContext("2d");
+          if (!context) return "";
+          context.drawImage(image, 0, 0);
+          return Array.from(context.getImageData(0, 0, 1, 1).data).join(",");
+        };
+        image.onload = () => {
+          if (!image.naturalWidth) {
+            finish(false);
+            return;
+          }
+          const first = sample();
+          let attempts = 0;
+          const check = () => {
+            attempts += 1;
+            const current = sample();
+            if (first && current && current !== first) {
+              finish(true);
+              return;
+            }
+            if (attempts >= 12) {
+              finish(false);
+              return;
+            }
+            setTimeout(check, 60);
+          };
+          setTimeout(check, 60);
+        };
+        image.onerror = () => finish(false);
+        image.src = ANIMATED_WEBP_PROBE;
+        setTimeout(() => finish(false), 2500);
+      });
+      return animatedWebpSupportPromise;
+    }
+
+    async function fetchAnimationPreviewFrame(blob) {
+      try {
+        const response = await fetch("/api/character_gen_image/frame", {
+          method: "POST",
+          headers: { "Content-Type": "image/webp" },
+          body: blob
+        });
+        if (!response.ok) return "";
+        return URL.createObjectURL(await response.blob());
+      } catch (error) {
+        return "";
+      }
+    }
+
+    const PREVIEW_FRAME_NOTE = " Preview shows the frame at 5 seconds; the animated WebP is saved and uploaded.";
+    const PLAY_ANIMATION_NOTE = " Preview starts on the frame at 5 seconds; press Play animation to watch the WebP. The animated WebP is saved and uploaded.";
+    const MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+    function renderImageMeta() {
+      let note = "";
+      if (processedImageAnimated && previewFrameUrl) {
+        note = canPlayImageAnimation ? PLAY_ANIMATION_NOTE : PREVIEW_FRAME_NOTE;
+      }
+      imageMeta.textContent = processedImageMeta + note;
+    }
+
+    function renderImageAnimation() {
+      toggleAnimationButton.classList.toggle("hidden", !canPlayImageAnimation);
+      toggleAnimationButton.innerHTML = animationPlaying
+        ? '<i class="fa-solid fa-pause" aria-hidden="true"></i> Pause animation'
+        : '<i class="fa-solid fa-play" aria-hidden="true"></i> Play animation';
+      // The poster frame is always shown first, so an animation that opens on
+      // a fade-in from black (or any dark first frames) does not look broken;
+      // the full animated WebP loads only once the user presses Play animation.
+      imagePreview.src = animationPlaying && processedImageUrl
+        ? processedImageUrl
+        : (previewFrameUrl || processedImageUrl);
+      renderImageMeta();
+    }
+
+    toggleAnimationButton.addEventListener("click", () => {
+      if (!canPlayImageAnimation || !processedImageUrl) return;
+      animationPlaying = !animationPlaying;
+      renderImageAnimation();
+      setImageStatus(
+        animationPlaying ? "Playing the animated WebP preview." : "Showing the frame at 5 seconds.",
+        false
+      );
+    });
+
     async function processImageFile(file) {
       if (!file) return;
       const requestId = ++imageProcessRequest;
-      setImageStatus("Resizing image to 450 × 450…", false);
+      if (file.size > MAX_IMAGE_UPLOAD_BYTES) {
+        const previousImageNote = processedImageBlob ? " The previous image is unchanged." : "";
+        setImageStatus("Image uploads must be 5 MB or smaller." + previousImageNote, true);
+        return;
+      }
+      setImageStatus("Preparing image…", false);
       try {
         const response = await fetch("/api/character_gen_image", {
           method: "POST",
@@ -998,19 +1123,36 @@
         }
 
         const blob = await response.blob();
-        if (requestId !== imageProcessRequest) return;
-        if (processedImageUrl) URL.revokeObjectURL(processedImageUrl);
-        processedImageBlob = blob;
-        processedImageUrl = URL.createObjectURL(blob);
         const animated = response.headers.get("X-Image-Animated") === "true";
         const originalWidth = response.headers.get("X-Original-Width");
         const originalHeight = response.headers.get("X-Original-Height");
-        imagePreview.src = processedImageUrl;
-        imagePreview.alt = animated ? "Resized animated WebP character portrait" : "Resized character portrait";
-        imagePreviewContainer.classList.remove("hidden");
-        imageMeta.textContent = "Original " + originalWidth + " × " + originalHeight
+        // Animated WebP previews start on the still frame shown 5 seconds in
+        // and only play after the user presses Play animation. The
+        // saved/uploaded image stays the full animated WebP either way.
+        let frameUrl = "";
+        let canAnimate = false;
+        if (animated) {
+          frameUrl = await fetchAnimationPreviewFrame(blob);
+          canAnimate = Boolean(frameUrl) && (await browserSupportsAnimatedWebp());
+        }
+        if (requestId !== imageProcessRequest) {
+          if (frameUrl) URL.revokeObjectURL(frameUrl);
+          return;
+        }
+        if (processedImageUrl) URL.revokeObjectURL(processedImageUrl);
+        if (previewFrameUrl) URL.revokeObjectURL(previewFrameUrl);
+        previewFrameUrl = frameUrl;
+        processedImageBlob = blob;
+        processedImageUrl = URL.createObjectURL(blob);
+        processedImageAnimated = animated;
+        canPlayImageAnimation = canAnimate;
+        animationPlaying = false;
+        processedImageMeta = "Original " + originalWidth + " × " + originalHeight
           + " → 450 × 450 " + (animated ? "animated WebP" : "PNG")
           + " (" + (blob.size / 1024).toFixed(1) + " KB).";
+        imagePreview.alt = animated ? "Animated WebP character portrait preview" : "Resized character portrait";
+        renderImageAnimation();
+        imagePreviewContainer.classList.remove("hidden");
         copyImageButton.disabled = false;
         downloadImageButton.disabled = false;
         downloadImageButton.textContent = animated ? "Download WebP" : "Download PNG";
@@ -1022,6 +1164,25 @@
         }
       }
     }
+
+    imagePreview.addEventListener("error", async () => {
+      // Last resort: the browser failed to render the animated WebP itself,
+      // so show the 5 second frame while keeping the WebP for save/upload.
+      if (!processedImageBlob || processedImageBlob.type !== "image/webp") return;
+      if (!animationPlaying && previewFrameUrl) return;
+      animationPlaying = false;
+      canPlayImageAnimation = false;
+      if (!previewFrameUrl) {
+        const requestId = imageProcessRequest;
+        const frameUrl = await fetchAnimationPreviewFrame(processedImageBlob);
+        if (!frameUrl || requestId !== imageProcessRequest) {
+          if (frameUrl) URL.revokeObjectURL(frameUrl);
+          return;
+        }
+        previewFrameUrl = frameUrl;
+      }
+      renderImageAnimation();
+    });
 
     uploadImageButton.addEventListener("click", () => imageFileInput.click());
     imageDropArea.addEventListener("click", () => imageFileInput.click());
@@ -2434,7 +2595,7 @@
           contentType = await chooseLocalPublishType();
           if (!contentType) return;
           if (!processedImageBlob) {
-            throw new Error("Upload a character image before saving a local .jpg.");
+            throw new Error("Upload a character image before saving a local portrait.");
           }
         }
 
@@ -2456,7 +2617,7 @@
           if (mode === "both" && !onlineResult.id) {
             throw new Error("The creator Gist returned no ID, so the linked local files were not saved.");
           }
-          showStatus("Saving character locally", "Writing the character Markdown and JPEG files...", true);
+          showStatus("Saving character locally", "Writing the character Markdown and portrait files...", true);
           localResult = await saveCharacterLocally(
             contentType,
             name,

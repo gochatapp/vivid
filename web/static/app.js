@@ -269,6 +269,11 @@ function normalizeStoreRecords(kind, value) {
         published_at: record.published_at || "",
         first_seen: record.first_seen || "",
         last_changed: record.last_changed || "",
+        // scan_data.json exports no occupation, but every record it indexes
+        // keeps its "Occupation:" profile line in the markdown, so the card
+        // reads it from that file once (see loadOccupation).
+        occupation: String(record.occupation || "").trim(),
+        raw_url: String(record.raw_url || "").trim(),
         gist_url: record.url || record.gist_url
           || (gistId ? `https://gist.github.com/${gistId}` : "")
       };
@@ -554,7 +559,74 @@ function staticCopyButton({ target, label, payload, title }) {
   return btn;
 }
 
-function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url, filename }) {
+// Character occupations are not part of scan_data.json: the profile keeps them
+// as an "Occupation: ..." line in the record markdown, and every scan record
+// carries that file's raw_url. Resolving one means downloading the record, so
+// results (including "this record has none") go into localStorage keyed by the
+// raw_url, which pins a gist revision and never changes. Only records that are
+// not cached are fetched, and a failed fetch is not cached so a reload retries.
+const OCC_CACHE_KEY = "pychat.occupation.v1";
+let occCache = null;
+let occStorage = null;
+try { occStorage = window.localStorage || null; } catch (e) { occStorage = null; }
+
+function occupationCache() {
+  if (occCache) return occCache;
+  occCache = {};
+  if (occStorage) {
+    try {
+      const parsed = JSON.parse(occStorage.getItem(OCC_CACHE_KEY) || "{}");
+      if (parsed && typeof parsed === "object") occCache = parsed;
+    } catch (e) { /* unreadable cache: start from empty */ }
+  }
+  return occCache;
+}
+
+function cachedOccupation(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return "";
+  const cache = occupationCache();
+  return Object.prototype.hasOwnProperty.call(cache, url) ? String(cache[url] || "") : "";
+}
+
+function rememberOccupation(url, value) {
+  occupationCache()[url] = value;
+  if (!occStorage) return;
+  try { occStorage.setItem(OCC_CACHE_KEY, JSON.stringify(occCache)); } catch (e) { /* quota / private mode */ }
+}
+
+// Reads the "Occupation: ..." profile line from a character record. Anything
+// else (empty or unrelated markdown) resolves to an empty string.
+function parseOccupation(markdown) {
+  const m = String(markdown || "").match(/^\s*Occupation\s*:\s*(.+?)\s*$/mi);
+  return m ? m[1].trim() : "";
+}
+
+// One in-flight fetch per record: the same character shown twice (or a quick
+// re-render) must not download the same file twice.
+const occPending = new Map();
+function loadOccupation(rawUrl) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return Promise.resolve("");
+  const cache = occupationCache();
+  if (Object.prototype.hasOwnProperty.call(cache, url)) return Promise.resolve(String(cache[url] || ""));
+  if (occPending.has(url)) return occPending.get(url);
+  const request = fetch(url, { cache: "force-cache" })
+    .then(res => (res && res.ok ? res.text() : ""))
+    .then(text => {
+      const value = parseOccupation(text);
+      // A downloaded record with no Occupation line is a valid answer too;
+      // an empty body means the request failed, so leave it uncached.
+      if (text) rememberOccupation(url, value);
+      return value;
+    })
+    .catch(() => "")
+    .then(value => { occPending.delete(url); return value; });
+  occPending.set(url, request);
+  return request;
+}
+
+function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url, filename, occupation, raw_url }) {
   const el = tpl.content.cloneNode(true);
   const imgEl = el.querySelector("img");
   const link = el.querySelector(".thumbLink");
@@ -575,6 +647,27 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url, f
   el.querySelector(".name").textContent = displaySubtitle
     ? `${pretty} (${displaySubtitle})`
     : pretty;
+  // Occupation sits under the name. Only characters have one; the value comes
+  // from the scan record when exported, otherwise from the record's own
+  // "Occupation:" profile line once it is fetched and cached.
+  const occEl = el.querySelector(".occupation");
+  if (occEl) {
+    const knownOcc = kind === "characters"
+      ? String(occupation || "").trim() || cachedOccupation(raw_url)
+      : "";
+    if (knownOcc) {
+      occEl.textContent = knownOcc;
+      occEl.title = knownOcc;
+      occEl.hidden = false;
+    } else if (kind === "characters" && raw_url) {
+      loadOccupation(raw_url).then(text => {
+        if (!text) return;
+        occEl.textContent = text;
+        occEl.title = text;
+        occEl.hidden = false;
+      });
+    }
+  }
   const starsEl = el.querySelector(".stars");
   const starsRow = el.querySelector(".stars-row");
   const q = Number(quality) || 0;
@@ -831,7 +924,7 @@ function storeSfw(r) {
 function itemToCardArgs(kind, r) {
   const sfw = storeSfw(r);
   if (kind === "characters") {
-    return { kind, id: String(r.gist_id || r.id || ""), filename: r.filename, title: r.charactername || r.name || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw, url: r.gist_url };
+    return { kind, id: String(r.gist_id || r.id || ""), filename: r.filename, title: r.charactername || r.name || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw, occupation: r.occupation, raw_url: r.raw_url, url: r.gist_url };
   } else {
     return { kind, id: r.id, filename: r.filename, title: r.storyname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, sfw, url: r.gist_url };
   }

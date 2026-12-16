@@ -147,18 +147,40 @@
   }
 
   .card .body {
-    padding: 16px;
+    padding: 12px 14px 12px;
     display: flex;
     flex-direction: column;
     flex: 1;
-    gap: 8px;
+    gap: 5px;
   }
 
   .card .name {
     font-size: 15px;
     font-weight: 700;
     color: #f8fafc;
-    line-height: 1.3;
+    line-height: 1.25;
+    margin: 0;
+  }
+
+  /* The occupation is the record's own "Occupation:" profile line, so it sits
+     directly under the name as a muted subtitle. Long values ("First-year
+     associate at a corporate law firm") wrap to a second line instead of
+     being cut, and app.js leaves the element [hidden] for stories and for
+     records that do not carry one. */
+  .card .occupation {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: #a5b4fc;
+    line-height: 1.35;
+    margin: 0;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .card .occupation[hidden] {
+    display: none;
   }
 
   .card .stars {
@@ -168,6 +190,8 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
+    /* styles.css gives .stars a 4px bottom margin; the body gap owns spacing. */
+    margin: 0;
   }
   /* styles.css hides `.stars[hidden]`, but its selector ties with `.card .stars`
      above and this inline block wins the tie, so re-assert the hidden state here
@@ -236,7 +260,13 @@
   .card .desc {
     font-size: 12px;
     color: #94a3b8;
-    line-height: 1.5;
+    line-height: 1.45;
+    /* styles.css sets margin-top:10px and a 3-line min-height on .desc; both
+       add dead space above the summary, so the cards drop them and let the
+       body gap (5px) own the rhythm between name, summary, tags and buttons. */
+    margin: 0;
+    min-height: 0;
+    max-height: none;
     display: -webkit-box;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
@@ -248,7 +278,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    margin-top: 4px;
+    margin-top: 0;
   }
   .card .tags span {
     font-size: 10px;
@@ -263,8 +293,8 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 10px;
-    padding-top: 10px;
+    margin-top: 6px;
+    padding-top: 8px;
     border-top: 1px solid rgba(30, 41, 59, 0.8);
   }
 
@@ -441,6 +471,9 @@
       </a>
       <div class="body">
         <h2 class="name"></h2>
+        <!-- Character occupation, resolved from the record profile; stays
+             hidden for stories and for records without an Occupation line. -->
+        <div class="occupation" hidden></div>
         <div class="stars-row">
           <div class="stars" hidden></div>
         </div>
@@ -460,6 +493,6 @@
   </template>
 
   <!-- External Script -->
-  <script src="/static/app.js?v=25"></script>
+  <script src="/static/app.js?v=26"></script>
 </body>
 </html>

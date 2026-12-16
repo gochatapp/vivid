@@ -98,6 +98,36 @@ async def run():
     with Image.open(BytesIO(posted)) as posted_image:
         assert posted_image.format == "JPEG"
 
+    # An animated WebP is uploaded untouched so the public thumbnail keeps
+    # its animation instead of becoming a first-frame JPEG.
+    animation_frames = [
+        Image.new("RGBA", (450, 450), color) for color in ("red", "blue")
+    ]
+    animation = BytesIO()
+    animation_frames[0].save(
+        animation,
+        format="WEBP",
+        save_all=True,
+        append_images=animation_frames[1:],
+        duration=[1000, 1000],
+        loop=0,
+    )
+    animation_bytes = animation.getvalue()
+    session = FakeImgbbSession()
+    form = FakeFormData()
+    animation_url = "data:image/webp;base64," + base64.b64encode(animation_bytes).decode("ascii")
+    with mock.patch.object(ws, "get_imgbb_api_key", return_value="test-key"), \
+         mock.patch.object(ws.aiohttp, "FormData", return_value=form):
+        url = await ws._imgbb_upload_base64(session, animation_url, "Animated Character")
+
+    assert url == IMGBB_URL
+    fields = {name: value for name, value, _ in form.fields}
+    posted = base64.b64decode(fields["image"])
+    assert posted == animation_bytes, "animated WebP must reach ImgBB untouched"
+    with Image.open(BytesIO(posted)) as posted_animation:
+        assert posted_animation.format == "WEBP"
+        assert posted_animation.n_frames == 2
+
     # Invalid image data is rejected before any upload happens.
     try:
         await ws._imgbb_upload_base64(

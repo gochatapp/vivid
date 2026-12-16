@@ -20,6 +20,10 @@ scan_skipped.txt
 format_role_gists.html
 system_assets/
 
+# Launcher runtime files
+.zerver.pid
+nohup.out
+
 # Runtime chat and story data
 chats_stories/
 

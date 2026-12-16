@@ -79,11 +79,12 @@
       <div class="cmd-list">
         <div class="cmd-item"><div class="cmd-trigger">.help <span class="alias">/ .h</span></div><div class="cmd-desc">Show this command list</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.role <span class="alias">/ .r</span></div><div class="cmd-desc">List roles; <code class="text-indigo-300">.role N</code> switches role</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.role i <span class="alias">/ .role image / .r i / .r image</span></div><div class="cmd-desc">List all roles with their images</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.role i <span class="alias">/ .role image / .r i / .r image</span></div><div class="cmd-desc">List all roles with their images (add <code class="text-indigo-300">s</code> or <code class="text-indigo-300">small</code>, e.g. <code class="text-indigo-300">.r i s</code>, for 250px images, or <code class="text-indigo-300">vs</code>, e.g. <code class="text-indigo-300">.r i vs</code>, for 150px)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.reload</div><div class="cmd-desc">Reload the current role</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.image</div><div class="cmd-desc">Show role and persona images (chat) or the story image and character images (story)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.summary r [N] <span class="alias">/ .summary role [N] / .rs [N] / .rolesummary [N]</span></div><div class="cmd-desc">Summarize the current role (optional prompt N)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.roles</div><div class="cmd-desc">List all available roles (chat mode only)</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.bio r|role [N|NAME] <span class="alias">/ .bio p|persona [N|NAME]</span></div><div class="cmd-desc">Open the gist record for a role or persona in the browser (the type parameter picks role vs persona; defaults to the current one)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.open</div><div class="cmd-desc">Load the opening scene for the current role into the conversation (spoken as a voice note when voice mode is on)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.web</div><div class="cmd-desc">Show the Vivid web dashboard link</div></div>
       </div>
@@ -93,7 +94,7 @@
       <h2><i class="fa-solid fa-user-shield"></i> Personas (user identity)</h2>
       <div class="cmd-list">
         <div class="cmd-item"><div class="cmd-trigger">.persona <span class="alias">/ .per</span></div><div class="cmd-desc">List personas; <code class="text-indigo-300">.persona N</code> switches persona</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.persona i <span class="alias">/ .persona image</span></div><div class="cmd-desc">List all personas with their images</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.persona i <span class="alias">/ .persona image</span></div><div class="cmd-desc">List all personas with their images (add <code class="text-indigo-300">s</code> or <code class="text-indigo-300">small</code>, e.g. <code class="text-indigo-300">.persona i s</code>, for 250px images, or <code class="text-indigo-300">vs</code>, e.g. <code class="text-indigo-300">.persona i vs</code>, for 150px)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.persona clear</div><div class="cmd-desc">Clear the current persona</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.summary per [N] <span class="alias">/ .summary persona [N]</span></div><div class="cmd-desc">Summarize the active user persona (optional prompt N)</div></div>
       </div>

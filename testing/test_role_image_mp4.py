@@ -5,6 +5,8 @@ Regression test: role images must support MP4.
 (used by `.r N` and `.image`) should find a role's ``.mp4`` and send it as a
 video (``reply_video``), because MP4 plays better than an animated WebP. MP4 is
 preferred over WebP, while static images (jpg/jpeg/png) keep priority.
+``show_persona_image`` likewise has to send an animated WebP persona portrait
+as a photo.
 
 Run:  python testing/test_role_image_mp4.py
 """
@@ -93,6 +95,18 @@ def run_show_role_image(role_name, images_dir):
     return message
 
 
+def run_show_persona_image(persona_name, personas_dir):
+    """Calls show_persona_image (used by `.persona N` / `.image`) and returns the message."""
+    update, message = make_update()
+    bot = FakeBot()
+    with mock.patch.object(handlers_mod, "CHAT_PERSONAS_DIR", personas_dir), \
+            mock.patch.object(handlers_mod, "get_bot", lambda c, u: bot), \
+            mock.patch.object(handlers_mod, "get_telegram_user_id", return_value=42), \
+            mock.patch.object(handlers_mod, "reply_and_log", fake_reply_and_log):
+        asyncio.run(handlers_mod.show_persona_image(update, None, persona_name))
+    return message
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -140,6 +154,14 @@ def main():
         msg3 = run_show_role_image("gamma", images_dir)
         check("show_role_image sends webp as photo", len(msg3.photos) == 1, msg3.photos)
         check("show_role_image sends no video for webp", not msg3.videos, msg3.videos)
+
+        print("\n`show_persona_image` with an animated WebP portrait")
+        personas_dir = tmp / "personas"
+        personas_dir.mkdir()
+        (personas_dir / "ada.webp").write_bytes(b"RIFF0000WEBP")
+        msg4 = run_show_persona_image("ada", personas_dir)
+        check("show_persona_image sends webp as photo", len(msg4.photos) == 1, msg4.photos)
+        check("show_persona_image sends no video for webp", not msg4.videos, msg4.videos)
 
     print(f"\n=== {PASS} passed, {FAIL} failed ===")
     return FAIL == 0

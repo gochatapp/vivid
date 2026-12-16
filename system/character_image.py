@@ -7,9 +7,13 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 
 OUTPUT_SIZE = 450
-MAX_ANIMATION_DURATION_MS = 5000
+MAX_ANIMATION_DURATION_MS = 10_000
+# Timestamp of the still preview frame shown when animated WebP cannot play.
+PREVIEW_FRAME_TIME_MS = 5_000
 MAX_IMAGE_PIXELS = 40_000_000
-MAX_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_IMAGE_UPLOAD_MB = 5
+MAX_IMAGE_UPLOAD_BYTES = MAX_IMAGE_UPLOAD_MB * 1024 * 1024
+IMAGE_UPLOAD_TOO_LARGE_ERROR = f"Image uploads must be {MAX_IMAGE_UPLOAD_MB} MB or smaller."
 
 
 class CharacterImageError(ValueError):
@@ -45,7 +49,13 @@ def _webp_frame_durations(data: bytes) -> List[int]:
 
 
 def process_character_image(data: bytes) -> Tuple[bytes, bool, int, int]:
-    """Return resized image bytes, animation status, and original dimensions."""
+    """Return processed image bytes, animation status, and dimensions.
+
+    Stills are resized to 450 × 450 PNG. Animated WebP must already be
+    450 × 450 and no longer than ten seconds; its original bytes are returned
+    untouched so every frame, duration and loop setting survives both the
+    local save and the public ImgBB upload.
+    """
     try:
         image = Image.open(BytesIO(data))
     except (UnidentifiedImageError, OSError, ValueError) as exc:
@@ -73,35 +83,17 @@ def process_character_image(data: bytes) -> Tuple[bytes, bool, int, int]:
                 durations = _webp_frame_durations(data)
                 if len(durations) != frame_count:
                     raise CharacterImageError("Animated WebP frame data is malformed.")
-                duration = sum(durations)
-                if duration > MAX_ANIMATION_DURATION_MS:
+                if width != OUTPUT_SIZE or height != OUTPUT_SIZE:
                     raise CharacterImageError(
-                        "Animated WebP must be five seconds or shorter."
-                    )
-
-                frames = []
-                for frame_index in range(frame_count):
-                    image.seek(frame_index)
-                    frame = image.convert("RGBA")
-                    frames.append(
-                        frame.resize(
-                            (OUTPUT_SIZE, OUTPUT_SIZE),
-                            Image.Resampling.LANCZOS,
+                        "Animated WebP must be exactly {} × {} px. This upload is {}×{}.".format(
+                            OUTPUT_SIZE, OUTPUT_SIZE, width, height
                         )
                     )
-
-                output = BytesIO()
-                frames[0].save(
-                    output,
-                    format="WEBP",
-                    save_all=True,
-                    append_images=frames[1:],
-                    duration=durations,
-                    loop=image.info.get("loop", 0),
-                    quality=90,
-                    method=6,
-                )
-                return output.getvalue(), True, width, height
+                if sum(durations) > MAX_ANIMATION_DURATION_MS:
+                    raise CharacterImageError(
+                        "Animated WebP must be ten seconds or shorter."
+                    )
+                return data, True, width, height
 
             still = oriented.convert("RGBA").resize(
                 (OUTPUT_SIZE, OUTPUT_SIZE),
@@ -147,3 +139,64 @@ def character_image_to_jpeg(data: bytes) -> bytes:
     """Validate a character image and return its first frame as a JPEG."""
     resized, _, _, _ = process_character_image(data)
     return image_bytes_to_jpeg(resized)
+
+
+def character_image_for_saving(data: bytes) -> Tuple[bytes, str]:
+    """Validate a character image and return ``(bytes, extension)``.
+
+    Saved portraits keep an animated WebP as ``.webp`` so the animation
+    survives; stills become the usual ``.jpg``.
+    """
+    output, animated, _, _ = process_character_image(data)
+    if animated:
+        return output, ".webp"
+    return image_bytes_to_jpeg(output), ".jpg"
+
+
+def is_animated_webp(data: bytes) -> bool:
+    """True when *data* is a decodable WebP with more than one frame."""
+    try:
+        with Image.open(BytesIO(data)) as image:
+            return image.format == "WEBP" and getattr(image, "n_frames", 1) > 1
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        return False
+
+
+def animation_preview_frame(
+    data: bytes, time_ms: int = PREVIEW_FRAME_TIME_MS
+) -> bytes:
+    """Return the frame shown *time_ms* into an animated WebP, as PNG bytes.
+
+    Used as the still preview when the browser cannot play the animation.
+    Shorter animations fall back to their last frame.
+    """
+    try:
+        with Image.open(BytesIO(data)) as image:
+            frame_count = getattr(image, "n_frames", 1)
+            if image.format != "WEBP" or frame_count <= 1:
+                raise CharacterImageError(
+                    "Only animated WebP images have a preview frame."
+                )
+            durations = _webp_frame_durations(data)
+            if len(durations) != frame_count:
+                raise CharacterImageError("Animated WebP frame data is malformed.")
+
+            frame_index = 0
+            elapsed = 0
+            for index, duration in enumerate(durations):
+                frame_index = index
+                if time_ms < elapsed + duration:
+                    break
+                elapsed += duration
+
+            image.seek(frame_index)
+            frame = image.convert("RGBA")
+            output = BytesIO()
+            frame.save(output, format="PNG", optimize=True)
+            return output.getvalue()
+    except CharacterImageError:
+        raise
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise CharacterImageError(
+            "The animation preview frame could not be generated."
+        ) from exc
