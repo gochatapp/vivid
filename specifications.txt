@@ -138,34 +138,44 @@ Every LLM prompt is prefixed with a composite System Instruction:
 11. CREATOR PACKS (ONE GIST PER CREATOR)
 ----------------------------------------
 * Principle: a creator publishes into ONE Gist. Character Generator and Story
-  Creator add records to it; they never create a new gist per publish and never
-  overwrite an existing record.
+  Creator add records to it; they never create a new gist per publish.
 * Gist layout:
-    - `ROLEPLAYCREATORPACKDATA.md` manifest anchor: marks the gist as a creator
-      pack and lists every record (counts + filenames). Only gists holding this
-      file are indexed.
-    - `Character_<Slug>.md`: one immutable character record.
-    - `Story_<Slug>.md`: one immutable story record.
+    - `ROLEPLAYCREATORPACKDATA.md` (`github.manifest_filename`): the pack's main
+      record - its stats. Frontmatter `type: creator_pack`, `name`,
+      `format_version: 1`, `records`, `characters`, `stories`, `updated_at`;
+      body `## About`, `## Characters`, `## Stories` listing the record
+      filenames. Rewritten on every publish (`manifest_markdown()`), including a
+      byte-identical re-publish, so its counts always match the pack.
+    - `Character_<Slug>.md`: one character record.
+    - `Story_<Slug>.md`: one story record.
+  A gist is a creator pack when it holds at least one record file
+  (`Character_*.md` / `Story_*.md`): the manifest alone does not make a pack
+  (detection stays record based, see §12).
 * Record format: YAML frontmatter + Markdown body.
     - Character: `type`, `name`, `slug`, `summary`, `tags`, `thumb`,
-      `creator_gist`, `published_at`; body sections `## Character Profile`,
-      `## Image Prompt`, `## Opening Scene`.
+      optional `source_url`, `creator_gist`, `published_at`, optional `updated_at`
+      and `created` (only when the record was replaced / carried one); body
+      sections `## Character Profile`, `## Image Prompt`, `## Opening Scene`,
+      optional `## Generator Snapshot` (the original Section 2 description).
     - Story: `type`, `name`, `slug`, `summary`, `tags`, `thumb`, `characters`
       (record filenames), optional `scene_images` (scene title -> URL),
       `creator_gist`, `published_at`; body sections `## Story Premise` then
       `## Scene N: <Title>` per story element.
-* Immutability: a name that is already taken gets `_2`, `_3`, ... A
-  byte-identical record is linked instead of duplicated, so re-publishing an
-  unchanged record does not litter the gist.
+* Names: a name that is already taken gets `_2`, `_3`, ... A byte-identical
+  record is linked instead of duplicated, so re-publishing an unchanged record
+  does not litter the gist. Re-editing an existing record (see §12) replaces it
+  in place under its own filename instead.
 * Publisher (`system/creator_pack.py`):
-    - `ensure_creator_gist()` GETs `github.creator_gist_id`; on the first publish
-      (or after the gist was deleted) it POSTs a manifest-only gist and writes
-      the new id back to `config.yaml`.
+    - `find_creator_gist()` GETs `github.creator_gist_id`; when no pack exists
+      the first publish creates the gist (`create_creator_gist()`) with the
+      first record file and the `ROLEPLAYCREATORPACKDATA.md` manifest in the
+      same `POST /gists` (GitHub rejects an empty gist) and writes the new id
+      back to `config.yaml`.
     - GitHub is always read before anything is written: when the configured gist
       answers 404 (or no id is stored yet) the account's gist list
-      (`GET /gists?per_page=100`) is searched for a gist holding the manifest, and
-      a readable one is adopted instead of creating a second pack. A freshly
-      created pack is read back before use.
+      (`GET /gists?per_page=100`) is searched for a gist holding at least one
+      record file, and a readable one is adopted instead of creating a second
+      pack. A freshly created pack is read back before use.
     - A gist that the account still lists but answers 404 for is *hidden* (GitHub
       does that to auto-flagged gists); publishing into it is impossible, so the
       call fails with an explanation instead of creating one empty pack per
@@ -173,8 +183,11 @@ Every LLM prompt is prefixed with a composite System Instruction:
     - A stored id that belongs to another account (kept after the token was
       replaced) is ignored: only the token's own gist is published into, so
       switching accounts adopts or creates that account's pack and saves its id.
-    - Records and the manifest are added with a single `PATCH /gists/{id}`, so a
-      publish either lands completely or not at all.
+    - New records are added with a single `PATCH /gists/{id}`, so a publish
+      either lands completely or not at all. The first record of a brand-new
+      account goes up in the `POST /gists` that creates the pack. The manifest
+      is part of every write: that same `POST` on the first publish, otherwise
+      it rides in the `PATCH` (even when the record itself was reused).
     - GitHub's two hard limits (300 files per gist, 1 MB per file) are checked
       before the request and reported as clear errors.
     - Images are uploaded to ImgBB (`IMGBB_API_KEY`) because gist files are text
@@ -199,9 +212,9 @@ Every LLM prompt is prefixed with a composite System Instruction:
 * pychat only writes: no background task, no local index and no GitHub polling.
   A publish is one read of the pack plus one `PATCH`. Discovering and indexing
   published packs belongs to the separate `chatDB` project
-  (`C:/dev/vivid/chatDB/scan_data.py`), which finds creator packs through the
-  `filename:ROLEPLAYCREATORPACKDATA.md` code search and reads the records
-  itself.
+  (`C:/dev/vivid/chatDB/scan_data.py`), which lists curated creators, reads
+  explicit pack ids, optionally searches `filename:Character` / `filename:Story`
+  and reads the records itself (see §12).
 * Web API: `POST /api/creator_pack/character`, `POST /api/creator_pack/story`,
   `GET /api/creator_pack/story` (load a record into /story),
   `POST /api/creator_pack/story/install` (install into
@@ -209,9 +222,121 @@ Every LLM prompt is prefixed with a composite System Instruction:
   `characters/`, `storyelements/`, `thumb.jpg`).
 * Configuration (`config.yaml` -> `github:`): `token` (falls back to
   `GITHUB_TOKEN`), `creator_gist_id` (written on first publish),
-  `manifest_filename`, `character_prefix`, `story_prefix`.
+  `manifest_filename` (default `ROLEPLAYCREATORPACKDATA.md`), `character_prefix`,
+  `story_prefix`.
 * Known limitations:
-    - Records are immutable by design: editing a published character or story
-      means publishing a new record (`_2`), not updating the old one.
+    - Story records are immutable by design: editing a published story means
+      publishing a new record (`_2`), not updating the old one. Character
+      records can be re-edited in place (§12).
     - The 300-file / 1 MB gist limits are per creator, not per record.
+
+12. THREE-STATE CHARACTER STORAGE (LOCAL / CURATED / COMMUNITY)
+-----------------------------------------------------------
+* Three states, one character in each:
+    - LOCAL     on this computer, under `chats_stories/chats/roles/` and
+                `chats_stories/chats/personas/` as `<Stem>.md` + portrait.
+                A character is local exactly when its file stem ends in `!local`
+                (`Ada!local`). Installed copies of published records
+                (`Name!<gist_id>`) and legacy plain stems are NOT local.
+    - CURATED   published by a creator in `scan_data.yaml -> tiers.curated_users`.
+    - COMMUNITY published by anyone else (found by the optional search pass).
+  The Character Generator writes into all three; the Browser shows one at a time
+  (Curated | Community | Local).
+* Manifest: pychat writes `ROLEPLAYCREATORPACKDATA.md` again (§11), but pack
+  detection stays record based:
+    - `creator_pack.py` / `config.py` (`CREATOR_PACK_DEFAULTS`) own the manifest
+      (`manifest_markdown()`, `manifest_filename`). The `chatDB` scanner
+      (`scan_data.py`, `scan_data.yaml`, `tools/delete_records.py`) was not
+      changed: it keeps treating the manifest as an ignorable non-record file.
+    - A gist is a creator pack iff it holds a record file: `record_filenames(files)`
+      non-empty. A gist that never passes that test is never inserted into the
+      index; a pack that loses its last record is dropped (`prune_gist(...,
+      drop_gist=True)`).
+    - A gist that holds only the manifest is not a pack: non-record files are
+      ignored by `record_filenames()`.
+* Scanner discovery (`chatDB/scan_data.py`) - three passes, in order:
+    1. CURATED ALLOWLIST: for every login in `tiers.curated_users`, list
+       `GET /users/{login}/gists?per_page=100` and keep gists where
+       `record_filenames(files)` is non-empty.
+    2. EXPLICIT: `github.creator_gists` ids are scanned as given.
+    3. SEARCH (optional): `filename:Character` / `filename:Story` gist search,
+       gated by `scanner.search_discovery` (default true). It returns false
+       positives (any gist with such a file); the pack test in `sync_gist` drops
+       them again. It is the only way to find packs of users not in
+       `tiers.curated_users`.
+* Index changes:
+    - `manifest_updated_at` is gone from `GistInfo`, the `gists` table/JSON and
+      the change check; gist `updated_at` + the filename diff suffice.
+      `records`/`characters`/`stories` counts are computed from the records.
+    - `pack_name` = the gist `description` (fallback `"<owner>'s pack"`).
+    - `tier` (`curated` | `community`) is denormalised onto `gists`, `characters`
+      and `stories`: curated iff the owner login is in `tiers.curated_users`,
+      else community. `assign_tiers(db)` recomputes it before every save, so
+      editing the allowlist re-tiers the index without a rescan.
+    - The index is published as two disjoint halves: `scan_data.json` (curated)
+      and `scan_data_community.json` (community), written atomically.
+    - `--skip-scan` rebuilds both files from the SQLite mirror with no GitHub
+      calls (falls back to merging the two JSON files when the mirror is empty).
+* Pack naming: `ensure_creator_gist()` is replaced by
+  `find_creator_gist()` (read-only lookup/adoption) + `create_creator_gist(files)`
+  (the first `POST /gists` already contains the first `Character_<Slug>.md` and
+  the manifest, so GitHub never sees an empty gist). `is_creator_pack()` became
+  `has_records()`.
+  The first record of a brand-new pack carries an empty `creator_gist`
+  frontmatter (the scanner falls back to the pack id).
+* Re-editing a published character (Character Generator -> Online):
+    - `POST /api/creator_pack/character` accepts `replace: true` + `filename`.
+      The record is replaced in place under the SAME `Character_<Slug>.md`
+      filename (`reserve_record_name()` is skipped), `published_at`/`created` are
+      carried over, `updated_at` is bumped, and the response says
+      `replaced: true`. A filename that is no longer in the pack is a 400.
+    - Publishing patched per-file: community first, curated second (the index
+      cache TTL of 300 s or `?refresh=1` settles the difference).
+    - `parse_character()` returns `original_description` (the
+      `## Generator Snapshot` section, falling back to the profile),
+      `gen_snapshot` (the raw snapshot section; `""` when absent), `created` and
+      `updated_at`. `character_markdown()` writes `## Generator Snapshot` and
+      `created` only when non-empty.
+* Local storage is plain CRUD, nothing preserved:
+    - Sidecars (`.image_desc`, `.opening_scene`, `.gist_id`, `*.image.*`) are
+      skipped when listing, and only `Name!local` stems are local: the Local
+      listing (Browser and generator) shows nothing else.
+    - Every new local save is `Name!local` (`Ada_Lovelace!local`), including a
+      save that also published online: the payload's `gist_id` is ignored, so a
+      local file never carries a Gist id.
+    - An edit overwrites the same `Name!local` stem verbatim (`overwrite: true`,
+      `stem` echoed back).
+    - `POST /api/local_delete {kind, stem}` moves `<stem>.md`, its portrait,
+      `<stem>+opening_scene.md` and `<stem>.character_gen.json` (when present)
+      into `chats_stories/chats/backups/local_deletes/<timestamp>/`; 404 when
+      nothing matched.
+* Web API (Character Generator):
+    - `GET  /api/character_gen/local` lists the `Name!local` roles, personas
+      and stories with `{stem, name, file}` (no state, no gist id).
+    - `GET  /api/character_gen/local/load?kind=&stem=` returns description,
+      opening_scene, `image_data_url` and the image extension; a stem that does
+      not end in `!local` is a 404.
+    - `GET  /api/character_gen/online` lists the records of the user's own
+      creator pack (`Character_*.md` of `github.creator_gist_id`).
+    - `GET  /api/character_gen/online/load?filename=` returns the record fields
+      plus a server-side-downloaded `image_data_url` (avoids ImgBB CORS).
+    - `POST /api/local_delete` (above).
+    - `POST /api/creator_pack/character` gains `replace`, `filename`, `snapshot`.
+* Browser (`/browser`): `/api/store` merges both index halves (each entry
+  carries `tier`); the sidebar has a Curated | Community | Local switcher and
+  nothing else - no Local/Online state dropdown. Local lists the `Name!local`
+  roles, personas and stories. Local cards have no edit UI: Delete (move to
+  `chats/backups/local_deletes/`) is the only action and the thumbnail is not
+  a link.
+* Character Generator "Edit a Character" dropdown: one `<select>` directly under
+  "1. LLM Configuration" (there is no separate Load a Character section). It
+  scans the local roles (`local:role:<stem>`), the local personas
+  (`local:persona:<stem>`) and the user's published records
+  (`online:<filename>`); the empty value is "New character". Picking an entry
+  loads it and makes it the edit target; loading fills Section 2
+  (`characterDescription`), summary, tags, Section 4 description, image prompt,
+  opening scene, source URL and the portrait, then Publish Online replaces the
+  record in place and Publish Local overwrites the matching `!local` stem.
+  `?local=<kind>&stem=<stem>` / `?online=<filename>` deep links still select
+  the same entry.
 

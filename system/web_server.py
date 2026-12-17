@@ -19,6 +19,7 @@ from aiohttp.web import Request, Response
 
 from .config import (
     BASE_DIR,
+    CHAT_BACKUPS_DIR,
     CHAT_CONFIG_DIR,
     CHAT_CONTEXT_DIR,
     CHAT_PERSONAS_DIR,
@@ -74,6 +75,9 @@ WEB_DIR = BASE_DIR / "web"
 # visitor's IP.
 STORE_GIST_ID = "4f4cde4c3ff29da02a89a613e039f900"
 STORE_DB_FILENAME = "scan_data.json"
+STORE_COMMUNITY_DB_FILENAME = "scan_data_community.json"
+STORE_TIER_CURATED = "curated"
+STORE_TIER_COMMUNITY = "community"
 STORE_CACHE_TTL = 300  # seconds
 STORE_GIST_ID_RE = re.compile(r"([0-9a-fA-F]{16,})")
 STORE_INSTALLED_SUFFIX_RE = re.compile(r"!([0-9a-fA-F]{16,})$")
@@ -997,6 +1001,94 @@ def _sanitize_role_name(name: str) -> str:
     return name[:80] or "role"
 
 
+# --- Local character state (Character Generator pickers + /browser Local) ---
+LOCAL_STEM_SUFFIX = "!local"
+LOCAL_PORTRAIT_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".mp4")
+
+
+def _local_stem_for(safe_name: str) -> str:
+    """File stem of a newly saved local character: always ``Name!local``.
+
+    The ``!local`` suffix is what makes a character local (the third storage
+    state next to curated and community); it is used even when the same
+    character is also published online, so the local copy never carries a
+    Gist id.
+    """
+    return f"{safe_name}{LOCAL_STEM_SUFFIX}"
+
+
+def _is_safe_stem(stem: str) -> bool:
+    """True when *stem* is a plain file stem (no separators or traversal)."""
+    text = str(stem or "").strip()
+    if not text or text in (".", "..") or ".." in text:
+        return False
+    return not any(ch in text for ch in '/\\:*?"<>|')
+
+
+def _is_local_stem(stem: str) -> bool:
+    """True when *stem* is a local character: its name ends in ``!local``.
+
+    Installed copies of published records (``Name!<gist_id>``) and legacy
+    plain stems are not local characters.
+    """
+    return str(stem or "").strip().lower().endswith(LOCAL_STEM_SUFFIX)
+
+
+def _character_files(directory: Path) -> list:
+    """Role/persona definition files in *directory* (sidecars skipped)."""
+    if not directory.exists():
+        return []
+    files = {}
+    for suffix in (".md", ".txt"):
+        for path in directory.glob(f"*{suffix}"):
+            stem = path.stem
+            if stem.endswith(("+opening_scene", ".image", ".gist_id")):
+                continue
+            if stem in ("thumb", "image", "image_prompt"):
+                continue
+            files.setdefault(stem, path)
+    return [files[stem] for stem in sorted(files, key=str.casefold)]
+
+
+def _portrait_path(directory: Path, stem: str):
+    """The portrait file stored next to a local character, if any."""
+    for ext in LOCAL_PORTRAIT_EXTS:
+        candidate = directory / f"{stem}{ext}"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _mime_for_suffix(suffix: str) -> str:
+    return {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".mp4": "video/mp4",
+    }.get(str(suffix).lower(), "application/octet-stream")
+
+
+def _image_data_url(data: bytes, mime: str) -> str:
+    """Data URL for image bytes (the browser previews it without CORS)."""
+    if not data:
+        return ""
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def _image_mime_from_bytes(data: bytes, fallback: str = "image/jpeg") -> str:
+    """Sniff an image's MIME type from its magic bytes."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return fallback
+
+
 async def api_roles_save(request: Request) -> Response:
     """Save a role locally to chats/roles/. Handles conflicts with _2 suffix."""
     try:
@@ -1082,7 +1174,6 @@ async def api_character_gen_save_local(request: Request) -> Response:
     content_type = str(data.get("type") or "").strip().lower()
     text = str(data.get("character_description") or "").strip()
     image_base64 = str(data.get("image_base64") or "").strip()
-    gist_id = str(data.get("gist_id") or "").strip().lower()
     opening_scene = str(data.get("opening_scene") or "").strip()
     if not name or not text or not image_base64:
         return web.json_response(
@@ -1091,8 +1182,6 @@ async def api_character_gen_save_local(request: Request) -> Response:
         )
     if content_type not in ("persona", "role"):
         return web.json_response({"error": "type must be persona or role"}, status=400)
-    if gist_id and not re.fullmatch(r"[a-f0-9]{32}", gist_id):
-        return web.json_response({"error": "gist_id must be a 32-character hexadecimal ID"}, status=400)
 
     try:
         image_data = base64.b64decode(image_base64.split(",")[-1], validate=True)
@@ -1106,8 +1195,19 @@ async def api_character_gen_save_local(request: Request) -> Response:
         return web.json_response({"error": str(exc)}, status=400)
 
     safe_name = _sanitize_role_name(name)
-    if gist_id:
-        safe_name += "!" + gist_id
+    overwrite = bool(data.get("overwrite"))
+    requested_stem = str(data.get("stem") or "").strip()
+    if overwrite:
+        # Re-editing a local character: overwrite the same ``Name!local`` stem
+        # verbatim.
+        stem = requested_stem or _local_stem_for(safe_name)
+        if not _is_safe_stem(stem):
+            return web.json_response(
+                {"error": "stem must be a plain file stem (no paths)."}, status=400
+            )
+        safe_name = stem
+    else:
+        safe_name = _local_stem_for(safe_name)
     directory = CHAT_PERSONAS_DIR if content_type == "persona" else CHAT_ROLES_DIR
     markdown_path = directory / f"{safe_name}.md"
     image_path = directory / f"{safe_name}{portrait_ext}"
@@ -1132,11 +1232,17 @@ async def api_character_gen_save_local(request: Request) -> Response:
     try:
         for path, content in files_to_write:
             if isinstance(content, bytes):
-                with path.open("xb") as output:
-                    output.write(content)
+                if overwrite:
+                    path.write_bytes(content)
+                else:
+                    with path.open("xb") as output:
+                        output.write(content)
             else:
-                with path.open("x", encoding="utf-8") as output:
-                    output.write(content)
+                if overwrite:
+                    path.write_text(content, encoding="utf-8")
+                else:
+                    with path.open("x", encoding="utf-8") as output:
+                        output.write(content)
             created_paths.append(path)
     except FileExistsError:
         for path in created_paths:
@@ -1150,11 +1256,319 @@ async def api_character_gen_save_local(request: Request) -> Response:
             path.unlink(missing_ok=True)
         return web.json_response({"error": f"Could not save character: {exc}"}, status=500)
 
+    if overwrite:
+        # An overwrite replaces the character outright: a stale opening scene
+        # sidecar and an old portrait in another format would otherwise linger
+        # next to it.
+        if content_type != "role" or not opening_scene:
+            (directory / f"{safe_name}+opening_scene.md").unlink(missing_ok=True)
+        (directory / f"{safe_name}.character_gen.json").unlink(missing_ok=True)
+        for ext in (".jpg", ".jpeg", ".png", ".webp", ".mp4"):
+            old_portrait = directory / f"{safe_name}{ext}"
+            if old_portrait != image_path:
+                old_portrait.unlink(missing_ok=True)
+
     return web.json_response({
         "ok": True,
         "type": content_type,
         "name": safe_name,
+        "overwritten": overwrite,
         "files": [str(path) for path, _ in files_to_write],
+    })
+
+
+def _local_character_files(directory: Path) -> list:
+    """Only the ``Name!local`` definition files of *directory*.
+
+    Installed copies of published records (``Name!<gist_id>``) and legacy
+    plain stems are not local characters and are skipped.
+    """
+    return [path for path in _character_files(directory) if _is_local_stem(path.stem)]
+
+
+def _local_display_name(stem: str) -> str:
+    """Human name of a local stem: ``Ada_Lovelace!local`` -> ``Ada Lovelace``."""
+    base = str(stem or "")
+    if _is_local_stem(base):
+        base = base[: -len(LOCAL_STEM_SUFFIX)]
+    return base.replace("_", " ")
+
+
+def _local_entry(path: Path) -> dict:
+    """Picker/browser entry for one local definition file."""
+    return {
+        "stem": path.stem,
+        "name": _local_display_name(path.stem),
+        "file": path.name,
+    }
+
+
+async def api_character_gen_local(request: Request) -> Response:
+    """List the local characters: ``Name!local`` roles, personas and stories.
+
+    ``source=local`` in the Browser and the Character Generator's edit dropdown
+    both read this. Only stems ending in ``!local`` are local; a published
+    record's local copy is no longer a separate state.
+    """
+    roles = [_local_entry(path) for path in _local_character_files(CHAT_ROLES_DIR)]
+    personas = [_local_entry(path) for path in _local_character_files(CHAT_PERSONAS_DIR)]
+    stories = []
+    if STORIES_DIR.exists():
+        for path in sorted(STORIES_DIR.iterdir(),
+                           key=lambda item: item.name.casefold()):
+            if not path.is_dir() or path.name.startswith("."):
+                continue
+            if not _is_local_stem(path.name):
+                continue
+            stories.append({
+                "stem": path.name,
+                "name": _local_display_name(path.name),
+            })
+    return web.json_response({
+        "ok": True, "roles": roles, "personas": personas, "stories": stories,
+    })
+
+
+async def api_character_gen_local_load(request: Request) -> Response:
+    """Load one local role/persona into the Character Generator."""
+    kind = str(request.query.get("kind") or "role").strip().lower()
+    stem = str(request.query.get("stem") or "").strip()
+    if kind not in ("role", "persona"):
+        return web.json_response({"error": "kind must be role or persona"}, status=400)
+    if not _is_safe_stem(stem):
+        return web.json_response({"error": "stem is required"}, status=400)
+    if not _is_local_stem(stem):
+        return web.json_response(
+            {"error": f"'{stem}' is not a local character (its name must end in {LOCAL_STEM_SUFFIX})."},
+            status=404,
+        )
+    directory = CHAT_PERSONAS_DIR if kind == "persona" else CHAT_ROLES_DIR
+    definition = None
+    for suffix in (".md", ".txt"):
+        candidate = directory / f"{stem}{suffix}"
+        if candidate.is_file():
+            definition = candidate
+            break
+    if definition is None:
+        return web.json_response(
+            {"error": f"No local {kind} named '{stem}'."}, status=404
+        )
+    try:
+        text = definition.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        return web.json_response(
+            {"error": f"Could not read {definition.name}: {exc}"}, status=500
+        )
+    opening_scene = ""
+    scene_path = directory / f"{stem}+opening_scene.md"
+    if scene_path.is_file():
+        try:
+            opening_scene = scene_path.read_text(
+                encoding="utf-8", errors="replace"
+            ).strip()
+        except OSError:
+            opening_scene = ""
+    image_data_url = ""
+    image_ext = ""
+    portrait = _portrait_path(directory, stem)
+    if portrait is not None:
+        image_ext = portrait.suffix.lower()
+        try:
+            data = portrait.read_bytes()
+        except OSError:
+            data = b""
+        image_data_url = _image_data_url(data, _mime_for_suffix(image_ext))
+    return web.json_response({
+        "ok": True,
+        "kind": kind,
+        "stem": stem,
+        "name": _local_display_name(stem),
+        "description": text,
+        "opening_scene": opening_scene,
+        "image_data_url": image_data_url,
+        "image_ext": image_ext,
+    })
+
+
+async def _own_pack_records() -> tuple:
+    """``(gist, records)`` for the user's own creator pack.
+
+    Reads the pack (``find_creator_gist()`` adopts a pack the account already
+    publishes into) and returns one entry per ``Character_*.md`` record.
+    """
+    settings = get_creator_pack_config()
+    character_prefix = str(settings["character_prefix"])
+    gist = await creator_pack_api.find_creator_gist()
+    files = gist.get("files") or {}
+    records = []
+    for name in sorted(files):
+        if not name.startswith(character_prefix) \
+                or not name.lower().endswith(".md"):
+            continue
+        info = files.get(name) or {}
+        try:
+            content = await creator_pack_api.fetch_gist_file_text(info)
+        except creator_pack_api.CreatorPackError:
+            content = ""
+        record = creator_pack_api.parse_character(content) if content else {}
+        records.append({
+            "filename": name,
+            "name": record.get("name")
+            or name[len(character_prefix):-3].replace("-", " "),
+            "summary": record.get("summary") or "",
+            "tags": record.get("tags") or [],
+            "thumb": record.get("thumb") or "",
+            "published_at": record.get("published_at") or "",
+            "updated_at": record.get("updated_at")
+            or str(info.get("updated_at") or ""),
+        })
+    return gist, records
+
+
+async def api_character_gen_online(request: Request) -> Response:
+    """List the records of the user's own creator pack (Online picker)."""
+    try:
+        gist, records = await _own_pack_records()
+    except creator_pack_api.CreatorPackError as exc:
+        return _creator_pack_error(exc)
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=502)
+    return web.json_response({
+        "ok": True,
+        "gist_id": str(gist.get("gist_id") or ""),
+        "html_url": str(gist.get("html_url") or ""),
+        "records": records,
+    })
+
+
+async def api_character_gen_online_load(request: Request) -> Response:
+    """Load one Character_*.md record of the user's pack into the generator.
+
+    The portrait is downloaded server-side and returned as ``image_data_url``:
+    the browser cannot read an ImgBB image back into a canvas (CORS), so the
+    generator could not re-use the portrait otherwise.
+    """
+    filename = str(request.query.get("filename") or "").strip()
+    settings = get_creator_pack_config()
+    character_prefix = str(settings["character_prefix"])
+    if not filename.startswith(character_prefix) \
+            or not filename.lower().endswith(".md") \
+            or not _is_safe_stem(filename):
+        return web.json_response(
+            {"error": f"filename must be a {character_prefix}*.md record."},
+            status=400,
+        )
+    try:
+        gist = await creator_pack_api.find_creator_gist()
+    except creator_pack_api.CreatorPackError as exc:
+        return _creator_pack_error(exc)
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=502)
+    gist_id = str(gist.get("gist_id") or "")
+    files = gist.get("files") or {}
+    info = files.get(filename)
+    if not gist_id or not info:
+        return web.json_response(
+            {"error": f"Your creator pack does not contain {filename}."},
+            status=404,
+        )
+    try:
+        text = await creator_pack_api.fetch_gist_file_text(info)
+    except creator_pack_api.CreatorPackError as exc:
+        return _creator_pack_error(exc)
+    record = creator_pack_api.parse_character(text)
+    image_data_url = ""
+    if record["thumb"]:
+        try:
+            async with aiohttp.ClientSession() as session:
+                data = await _download_bytes(session, record["thumb"])
+            image_data_url = _image_data_url(data, _image_mime_from_bytes(data))
+        except Exception:
+            image_data_url = ""
+    return web.json_response({
+        "ok": True,
+        "gist_id": gist_id,
+        "filename": filename,
+        "name": record["name"],
+        "summary": record["summary"],
+        "tags": record["tags"],
+        "description": record["profile"],
+        "image_prompt": record["image_prompt"],
+        "opening_scene": record["opening_scene"],
+        "source_url": record["source_url"],
+        "original_description": record["original_description"],
+        "published_at": record["published_at"],
+        "created": record["created"],
+        "updated_at": record["updated_at"],
+        "image_data_url": image_data_url,
+    })
+
+
+def _local_delete_backup_dir() -> Path:
+    """Fresh backup folder for one local delete (``<timestamp>[_n]``)."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = CHAT_BACKUPS_DIR / "local_deletes" / stamp
+    candidate = base
+    counter = 2
+    while candidate.exists():
+        candidate = base.with_name(f"{stamp}_{counter}")
+        counter += 1
+    return candidate
+
+
+async def api_local_delete(request: Request) -> Response:
+    """Move one local character's files into the local-deletes backup folder.
+
+    Nothing is destroyed: the definition (``<stem>.md``/``.txt``), its
+    portrait, ``<stem>+opening_scene.md`` and ``<stem>.character_gen.json`` are
+    moved to ``chats_stories/chats/backups/local_deletes/<timestamp>/``. 404
+    when no file matched.
+    """
+    try:
+        payload = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON"}, status=400)
+    if not isinstance(payload, dict):
+        return web.json_response({"error": "JSON body must be an object"}, status=400)
+    kind = str(payload.get("kind") or "").strip().lower()
+    stem = str(payload.get("stem") or "").strip()
+    if kind not in ("role", "persona"):
+        return web.json_response({"error": "kind must be role or persona"}, status=400)
+    if not _is_safe_stem(stem):
+        return web.json_response({"error": "stem is required"}, status=400)
+    directory = CHAT_PERSONAS_DIR if kind == "persona" else CHAT_ROLES_DIR
+    candidates = [
+        directory / f"{stem}.md",
+        directory / f"{stem}.txt",
+        directory / f"{stem}+opening_scene.md",
+        directory / f"{stem}.character_gen.json",
+    ] + [directory / f"{stem}{ext}" for ext in LOCAL_PORTRAIT_EXTS]
+    existing = [path for path in candidates if path.is_file()]
+    if not existing:
+        return web.json_response(
+            {"error": f"No local {kind} named '{stem}'."}, status=404
+        )
+    backup_dir = _local_delete_backup_dir()
+    moved = []
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        for path in existing:
+            path.replace(backup_dir / path.name)
+            moved.append(path.name)
+    except OSError as exc:
+        return web.json_response(
+            {"error": f"Could not move the files: {exc}"}, status=500
+        )
+    try:
+        backup = backup_dir.relative_to(BASE_DIR).as_posix()
+    except ValueError:
+        backup = str(backup_dir)
+    return web.json_response({
+        "ok": True,
+        "kind": kind,
+        "stem": stem,
+        "backup": backup,
+        "moved": moved,
     })
 
 
@@ -1221,47 +1635,86 @@ async def _read_gist_file(session: aiohttp.ClientSession, file_info: dict) -> st
         return await resp.text()
 
 
-async def _fetch_store_db() -> dict:
-    """Download and parse the store's scan record (``scan_data.json``).
+def _tag_store_section(data: dict, tier: str) -> None:
+    """Stamp *tier* on every pack/record entry that does not carry one."""
+    for section in ("gists", "characters", "stories"):
+        entries = data.get(section)
+        if isinstance(entries, dict):
+            for entry in entries.values():
+                if isinstance(entry, dict):
+                    entry.setdefault("tier", tier)
 
-    The record is the creator-pack index built by the chatDB scanner:
 
-      ``gists``       one entry per scanned creator pack
-      ``characters``  records keyed ``"<creator gist>:<Character_*.md>"``
-      ``stories``     records keyed ``"<creator gist>:<Story_*.md>"``
-
-    Its maps are passed through as the scanner wrote them; ``web/app.js``
-    flattens them into the cards /browser renders. There is no local store
-    database and no write path here - the scanner owns the record.
-    """
-    async with aiohttp.ClientSession() as session:
-        gist = await _fetch_gist(session, STORE_GIST_ID)
-        files = gist.get("files") or {}
-        file_info = files.get(STORE_DB_FILENAME)
-        if file_info is None:
-            raise RuntimeError(
-                f"The store gist does not contain {STORE_DB_FILENAME}."
-            )
-        text = await _read_gist_file(session, file_info)
-
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Invalid JSON in {STORE_DB_FILENAME}: {exc}") from exc
-
-    if not isinstance(data, dict):
-        raise RuntimeError(f"{STORE_DB_FILENAME} is not a JSON object.")
+def _normalize_store_half(raw: dict, tier: str, source_name: str) -> dict:
+    """Validate one index half and give its rows a tier."""
+    if not isinstance(raw, dict):
+        raise RuntimeError(f"{source_name} is not a JSON object.")
+    data = dict(raw)
     for key in ("characters", "stories"):
         section = data.get(key)
         if section is None:
             data[key] = {}
         elif not isinstance(section, (dict, list)):
-            raise RuntimeError(
-                f"{STORE_DB_FILENAME} has an invalid '{key}' section."
-            )
+            raise RuntimeError(f"{source_name} has an invalid '{key}' section.")
     data.setdefault("gists", {})
-    data.setdefault("tag_rank", {})
+    _tag_store_section(data, tier)
     return data
+
+
+async def _fetch_store_db() -> dict:
+    """Download and merge the store's scan record (both index halves).
+
+    The record is the creator-pack index built by the chatDB scanner, split in
+    two disjoint files in the same gist:
+
+      ``scan_data.json``            curated packs
+      ``scan_data_community.json``  community packs
+
+    Each file holds ``gists`` (one entry per pack), ``characters`` (records
+    keyed ``"<creator gist>:<Character_*.md>"``) and ``stories`` (records keyed
+    ``"<creator gist>:<Story_*.md>"``). Both are merged here into one payload
+    and every entry is tagged with its ``tier``, so ``web/app.js`` can show
+    Curated and Community from one fetch. There is no local store database and
+    no write path here - the scanner owns the record.
+    """
+    halves = (
+        (STORE_DB_FILENAME, STORE_TIER_CURATED),
+        (STORE_COMMUNITY_DB_FILENAME, STORE_TIER_COMMUNITY),
+    )
+    merged: dict = {}
+    found = 0
+    async with aiohttp.ClientSession() as session:
+        gist = await _fetch_gist(session, STORE_GIST_ID)
+        files = gist.get("files") or {}
+        for filename, tier in halves:
+            file_info = files.get(filename)
+            if file_info is None:
+                continue
+            text = await _read_gist_file(session, file_info)
+            try:
+                raw = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(f"Invalid JSON in {filename}: {exc}") from exc
+            half = _normalize_store_half(raw, tier, filename)
+            found += 1
+            merged.setdefault("tag_rank", half.get("tag_rank") or {})
+            for section in ("gists", "characters", "stories"):
+                target = merged.setdefault(section, {})
+                entries = half.get(section) or {}
+                items = entries.items() if isinstance(entries, dict) \
+                    else enumerate(entries)
+                for key, entry in items:
+                    target[key] = entry
+    if not found:
+        raise RuntimeError(
+            f"The store gist does not contain {STORE_DB_FILENAME} or "
+            f"{STORE_COMMUNITY_DB_FILENAME}."
+        )
+    merged.setdefault("gists", {})
+    merged.setdefault("characters", {})
+    merged.setdefault("stories", {})
+    merged.setdefault("tag_rank", {})
+    return merged
 
 
 async def api_store(request: Request) -> Response:
@@ -1727,21 +2180,28 @@ async def api_store_uninstall(request: Request) -> Response:
 
 # --- Creator packs (Character Generator + Story Creator publishing) ----------
 # /character_gen and /story publish into ONE gist per creator instead of making
-# a new gist per record (see system/creator_pack.py):
+# a new gist per record (see system/creator_pack.py). A gist is a creator pack
+# when it holds at least one record file (the stats manifest does not count).
 #
-#   ROLEPLAYCREATORPACKDATA.md   manifest: marks the gist as a creator pack
-#   Character_<Slug>.md          one immutable character record
-#   Story_<Slug>.md              one immutable story record (+ cast links)
+#   ROLEPLAYCREATORPACKDATA.md   the pack's main stats record (rewritten each publish)
+#   Character_<Slug>.md          one character record (re-edited in place)
+#   Story_<Slug>.md              one story record (+ cast links)
 #
-# Records are never overwritten: a repeated name gets a _2, _3, ... suffix, and
-# a byte-identical record is linked instead of duplicated. Images are uploaded
-# to ImgBB (IMGBB_API_KEY) because gist files are text only; the records carry
-# the public URLs in their frontmatter.
+# A new record with a taken name gets a _2, _3, ... suffix, and a byte-identical
+# record is linked instead of duplicated. A character can be re-edited: the
+# pack is patched with the same filename and the record carries updated_at.
+# Images are uploaded to ImgBB (IMGBB_API_KEY) because gist files are text
+# only; the records carry the public URLs in their frontmatter.
 #
-#   POST /api/creator_pack/character      publish one character record
-#   POST /api/creator_pack/story          publish one story record (+ its cast)
-#   GET  /api/creator_pack/story          load a story record into /story
-#   POST /api/creator_pack/story/install  install a story record locally
+#   POST /api/creator_pack/character        publish one character record
+#   POST /api/creator_pack/story            publish one story record (+ its cast)
+#   GET  /api/creator_pack/story            load a story record into /story
+#   POST /api/creator_pack/story/install    install a story record locally
+#   GET  /api/character_gen/local           list local roles/personas/stories
+#   GET  /api/character_gen/local/load      load one local character
+#   GET  /api/character_gen/online          list the user's own pack records
+#   GET  /api/character_gen/online/load     load one online character
+#   POST /api/local_delete                  move a local character to backups
 #
 # pychat only writes: there is no scanner and no local catalog. Indexing the
 # published packs is the job of the separate chatDB project.
@@ -1944,7 +2404,12 @@ def _pack_cast_entries(payload) -> list:
 
 
 async def api_creator_pack_character(request: Request) -> Response:
-    """Publish one character as a Character_<Slug>.md record."""
+    """Publish one character as a Character_<Slug>.md record.
+
+    ``replace: true`` plus ``filename`` re-edits that record in place (same
+    filename, bumped ``updated_at``); without them a new record is added
+    (byte-identical ones are reused, a taken name gets ``_2``...).
+    """
     try:
         payload = await request.json()
     except Exception as exc:
@@ -1966,6 +2431,15 @@ async def api_creator_pack_character(request: Request) -> Response:
         source_url = _optional_source_url(payload.get("source_url"))
     except ValueError as exc:
         return web.json_response({"error": str(exc)}, status=400)
+
+    replace_filename = ""
+    if bool(payload.get("replace")):
+        replace_filename = str(payload.get("filename") or "").strip()
+        if not replace_filename:
+            return web.json_response(
+                {"error": "replace needs the filename of the record to replace."},
+                status=400,
+            )
 
     image = {
         "url": payload.get("thumb")
@@ -1993,8 +2467,15 @@ async def api_creator_pack_character(request: Request) -> Response:
             profile=profile,
             image_prompt=payload.get("image_prompt") or "",
             opening_scene=payload.get("opening_scene") or "",
+            snapshot=payload.get("snapshot") or "",
+            replace_filename=replace_filename,
         )
     except creator_pack_api.CreatorPackError as exc:
+        message = str(exc)
+        if ("no longer in your creator pack" in message
+                or "nothing to replace" in message
+                or "*.md record" in message):
+            return web.json_response({"ok": False, "error": message}, status=400)
         return _creator_pack_error(exc)
     except Exception as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=502)
@@ -2006,6 +2487,7 @@ async def api_creator_pack_character(request: Request) -> Response:
         "filename": result["filename"],
         "raw_url": result.get("raw_url", ""),
         "reused": bool(result.get("reused")),
+        "replaced": bool(result.get("replaced")),
         "files": [result["filename"]],
         "thumb_warning": "" if thumb else "No portrait was uploaded for this record.",
         "record": result.get("record") or {},
@@ -2498,6 +2980,12 @@ def create_web_app() -> web.Application:
     app.router.add_post("/api/roles/image_upload", api_role_image_upload)
     app.router.add_post("/api/roles/save", api_roles_save)
     app.router.add_post("/api/character_gen/save_local", api_character_gen_save_local)
+    # Three-state character storage: local / curated / community pickers.
+    app.router.add_get("/api/character_gen/local", api_character_gen_local)
+    app.router.add_get("/api/character_gen/local/load", api_character_gen_local_load)
+    app.router.add_get("/api/character_gen/online", api_character_gen_online)
+    app.router.add_get("/api/character_gen/online/load", api_character_gen_online_load)
+    app.router.add_post("/api/local_delete", api_local_delete)
 
     # Community store API (backs /browser)
     app.router.add_get("/api/store", api_store)

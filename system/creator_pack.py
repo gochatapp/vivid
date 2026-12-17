@@ -3,14 +3,25 @@
 A creator pack is a single public Gist that holds every record a creator
 publishes. Records are plain Markdown files with a YAML frontmatter block::
 
-    ROLEPLAYCREATORPACKDATA.md   manifest / anchor that marks a creator pack
+    ROLEPLAYCREATORPACKDATA.md   the pack's main record: stats (counts + listings)
     Character_<Slug>.md          one character record
     Story_<Slug>.md              one story record
 
-Records are immutable. Publishing a name that is already taken never
+``ROLEPLAYCREATORPACKDATA.md`` is rewritten on every publish so its frontmatter
+counts (``records`` / ``characters`` / ``stories``) and its ``## Characters`` /
+``## Stories`` listings always match the pack. It is informational only: a gist
+is a creator pack when it holds at least one record file (``has_records()``),
+so a gist with just the manifest is not a pack. The first record of a brand-new
+account is posted together with the gist itself (manifest included) so GitHub
+never sees an empty gist.
+
+New records are immutable. Publishing a name that is already taken never
 overwrites the existing file: ``allocate_filename()`` picks ``_2``, ``_3``, ...
 instead. The one exception is a byte-identical file, which is linked rather
 than duplicated so re-publishing an unchanged record does not litter the Gist.
+A character can also be re-edited: ``publish_character(..., replace_filename=)``
+replaces that record in place under its own filename, keeping ``published_at``
+and ``created`` and bumping ``updated_at``.
 
 Character record::
 
@@ -65,8 +76,9 @@ Gist holds at most 300 files and 1 MB per file.
 This module is a *writer* and nothing else: it publishes records into the
 creator's own gist. Discovery and indexing of published packs belongs to the
 separate ``chatDB`` project (``C:/dev/vivid/chatDB``), whose ``scan_data.py``
-finds creator packs through the ``filename:ROLEPLAYCREATORPACKDATA.md`` search,
-so nothing here polls GitHub or keeps a local catalog.
+finds creator packs by listing curated creators, reading explicit pack ids and
+optionally searching ``filename:Character`` / ``filename:Story``, so nothing
+here polls GitHub or keeps a local catalog.
 """
 
 import json
@@ -84,7 +96,7 @@ from .config import (
 
 GITHUB_API = "https://api.github.com"
 HTTP_TIMEOUT = 60
-# Hard limits of the Gist API (counting the manifest file).
+# Hard limits of the Gist API (record files only).
 GIST_MAX_FILES = 300
 GIST_MAX_FILE_BYTES = 1024 * 1024
 
@@ -254,13 +266,21 @@ def character_markdown(
     profile: Any = "",
     image_prompt: Any = "",
     opening_scene: Any = "",
+    snapshot: Any = "",
     gist_id: str = "",
     published_at: str = "",
+    created: str = "",
+    updated_at: str = "",
 ) -> str:
     """Text of one ``Character_<Slug>.md`` record.
 
     ``source_url`` is optional: when it is blank the frontmatter key is left out
     entirely, so records that were never copied from another site stay unchanged.
+
+    ``snapshot`` is the original Character Generator description (Section 2) and
+    is stored as the ``## Generator Snapshot`` body section; ``created`` and
+    ``updated_at`` are only written when they are non-empty, so a brand-new
+    record has neither.
     """
     frontmatter: Dict[str, Any] = {
         "type": RECORD_TYPE_CHARACTER,
@@ -275,12 +295,17 @@ def character_markdown(
         frontmatter["source_url"] = source
     frontmatter["creator_gist"] = _paragraph(gist_id)
     frontmatter["published_at"] = published_at or now_iso()
+    if _paragraph(created):
+        frontmatter["created"] = _paragraph(created)
+    if _paragraph(updated_at):
+        frontmatter["updated_at"] = _paragraph(updated_at)
     return build_markdown(
         frontmatter,
         [
             ("Character Profile", profile),
             ("Image Prompt", image_prompt),
             ("Opening Scene", opening_scene),
+            ("Generator Snapshot", snapshot),
         ],
     )
 
@@ -330,6 +355,13 @@ def story_markdown(
     return build_markdown(frontmatter, [("Story Premise", premise)] + scene_sections)
 
 
+def _listing(items: Sequence[str]) -> str:
+    """Markdown bullet list of file names (or a placeholder when empty)."""
+    if not items:
+        return "_None yet._"
+    return "\n".join(f"- `{item}`" for item in items)
+
+
 def manifest_markdown(
     *,
     creator: str = "",
@@ -337,7 +369,11 @@ def manifest_markdown(
     character_prefix: str = "Character_",
     story_prefix: str = "Story_",
 ) -> str:
-    """Text of the ``ROLEPLAYCREATORPACKDATA.md`` anchor file."""
+    """Text of the ``ROLEPLAYCREATORPACKDATA.md`` stats record (the pack's main file).
+
+    Rewritten on every publish: the frontmatter carries the record counts and
+    the body lists every ``Character_*.md`` / ``Story_*.md`` the pack holds.
+    """
     names = [str(name) for name in filenames or ()]
     characters = sorted(
         name for name in names
@@ -363,7 +399,8 @@ def manifest_markdown(
                 "About",
                 "This gist is a creator pack: every record this creator published "
                 f"lives here as {character_prefix}*.md or {story_prefix}*.md and is "
-                "never overwritten. This file is the pack's anchor.",
+                "never overwritten. This file is the pack's main record: the stats "
+                "of the pack are rewritten on every publish.",
             ),
             ("Characters", _listing(characters)),
             ("Stories", _listing(stories)),
@@ -371,18 +408,20 @@ def manifest_markdown(
     )
 
 
-def _listing(items: Sequence[str]) -> str:
-    """Markdown bullet list of file names (or a placeholder when empty)."""
-    if not items:
-        return "_None yet._"
-    return "\n".join(f"- `{item}`" for item in items)
-
-
 # --- record parsers --------------------------------------------------------
 
 def parse_character(text: str) -> Dict[str, Any]:
-    """Read a ``Character_*.md`` record back into a plain dict."""
+    """Read a ``Character_*.md`` record back into a plain dict.
+
+    ``original_description`` is the ``## Generator Snapshot`` section (the
+    Section 2 description the character was built from), falling back to the
+    profile for records published before the snapshot existed. ``gen_snapshot``
+    is that section verbatim - empty when the record carries none - so a caller
+    can tell "no snapshot" from "empty snapshot".
+    """
     data, body = parse_frontmatter(text)
+    profile = _section_text(body, "Character Profile") or body
+    snapshot = _section_text(body, "Generator Snapshot")
     return {
         "type": str(data.get("type") or RECORD_TYPE_CHARACTER),
         "name": _paragraph(data.get("name")),
@@ -391,9 +430,13 @@ def parse_character(text: str) -> Dict[str, Any]:
         "thumb": _public_image_url(data.get("thumb")),
         "source_url": _paragraph(data.get("source_url")),
         "published_at": _paragraph(data.get("published_at")),
-        "profile": _section_text(body, "Character Profile") or body,
+        "created": _paragraph(data.get("created")),
+        "updated_at": _paragraph(data.get("updated_at")),
+        "profile": profile,
         "image_prompt": _section_text(body, "Image Prompt"),
         "opening_scene": _section_text(body, "Opening Scene"),
+        "original_description": snapshot or profile,
+        "gen_snapshot": snapshot,
     }
 
 
@@ -581,7 +624,7 @@ async def fetch_gist_file_text(
 
 
 async def _creator_login() -> str:
-    """Login of the token owner, used as the manifest's creator name."""
+    """Login of the token owner, used as the pack gist description."""
     try:
         response = await github_request("GET", "/user")
     except CreatorPackError:
@@ -658,18 +701,35 @@ async def account_gists() -> List[Dict[str, Any]]:
     return [item for item in data if isinstance(item, dict)]
 
 
-def is_creator_pack(gist: Dict[str, Any], manifest_filename: str) -> bool:
-    """True when *gist* holds the pack's manifest, so it is a creator pack."""
+def has_records(
+    gist: Dict[str, Any],
+    character_prefix: str = "Character_",
+    story_prefix: str = "Story_",
+) -> bool:
+    """True when *gist* holds at least one record file, so it is a creator pack.
+
+    ``Character_*.md`` / ``Story_*.md`` are the pack. The stats manifest
+    (``ROLEPLAYCREATORPACKDATA.md``) does not count: a gist holding only that
+    file is not a pack.
+    """
     files = gist.get("files")
-    return isinstance(files, dict) and manifest_filename in files
+    if not isinstance(files, dict):
+        return False
+    return any(
+        isinstance(name, str)
+        and name.lower().endswith(".md")
+        and (name.startswith(character_prefix) or name.startswith(story_prefix))
+        for name in files
+    )
 
 
 async def readable_creator_pack(
     listed: Sequence[Dict[str, Any]],
-    manifest_filename: str,
     *,
     skip: Iterable[str] = (),
     login: str = "",
+    character_prefix: str = "Character_",
+    story_prefix: str = "Story_",
 ) -> Dict[str, Any]:
     """The first listed creator pack this account can still read (``{}`` if none).
 
@@ -684,7 +744,7 @@ async def readable_creator_pack(
         owner = _gist_owner(gist)
         if login and owner and owner.lower() != login.lower():
             continue
-        if not is_creator_pack(gist, manifest_filename):
+        if not has_records(gist, character_prefix, story_prefix):
             continue
         response = await fetch_gist(gist_id)
         if int(response.get("status") or 0) == 200:
@@ -692,20 +752,29 @@ async def readable_creator_pack(
     return {}
 
 
-async def ensure_creator_gist() -> Dict[str, Any]:
-    """Return the creator's pack gist, creating (and saving) it on first use.
+def pack_description(login: str) -> str:
+    """Gist description of a new pack (the scanner reads it as ``pack_name``)."""
+    login = str(login or "").strip()
+    return f"{login}'s pack" if login else "Roleplay creator pack"
+
+
+async def find_creator_gist() -> Dict[str, Any]:
+    """The creator's pack gist, or ``{}`` when the account has none yet.
 
     GitHub is always read before anything is written. The configured gist is
     fetched first; when it is gone, hidden, or owned by another account, the
-    account's own gist list is searched for a readable pack (a gist holding the
-    manifest) so an existing pack is adopted rather than a new one being created.
+    account's own gist list is searched for a readable pack (a gist holding a
+    record file) so an existing pack is adopted rather than a new one being
+    created. Nothing is created here - a new pack is only ever created together
+    with its first record (``create_creator_gist``).
 
     A gist that is still listed but answers 404 is *hidden* (GitHub does that to
     auto-flagged gists). Nothing can be published into it, so that case raises an
     explanation instead of littering the account with another empty pack.
     """
     settings = get_creator_pack_config()
-    manifest_filename = settings["manifest_filename"]
+    character_prefix = settings["character_prefix"]
+    story_prefix = settings["story_prefix"]
     gist_id = settings["creator_gist_id"]
     login = await _creator_login()
     listed: Optional[List[Dict[str, Any]]] = None
@@ -727,7 +796,8 @@ async def ensure_creator_gist() -> Dict[str, Any]:
             # only report "deleted" for a gist the account no longer lists at all.
             listed = await account_gists()
             adopted = await readable_creator_pack(
-                listed, manifest_filename, skip={gist_id}, login=login
+                listed, skip={gist_id}, login=login,
+                character_prefix=character_prefix, story_prefix=story_prefix,
             )
             if adopted:
                 save_creator_gist_id(adopted["gist_id"])
@@ -741,25 +811,37 @@ async def ensure_creator_gist() -> Dict[str, Any]:
     if not gist_id and listed is None:
         # No usable pack id: reuse a pack this account already publishes into.
         adopted = await readable_creator_pack(
-            await account_gists(), manifest_filename, login=login
+            await account_gists(), login=login,
+            character_prefix=character_prefix, story_prefix=story_prefix,
         )
         if adopted:
             save_creator_gist_id(adopted["gist_id"])
             return adopted
+    return {}
 
-    manifest = manifest_markdown(
-        creator=login,
-        filenames=(),
-        character_prefix=settings["character_prefix"],
-        story_prefix=settings["story_prefix"],
-    )
+
+async def create_creator_gist(files: Dict[str, str]) -> Dict[str, Any]:
+    """Create the creator pack with its first record file(s) in one POST.
+
+    GitHub rejects an empty gist (422), so the first record goes up together
+    with the gist. The new id is saved to ``config.yaml``. A brand-new gist
+    that GitHub hides straight away (auto-flagged accounts answer 404 for their
+    own gists) is remembered and reported instead of failing later with a bare
+    404 on the PATCH.
+    """
+    if not files:
+        raise CreatorPackError(
+            "Creating a creator pack needs at least one record file "
+            "(Character_*.md or Story_*.md)."
+        )
+    login = await _creator_login()
     response = await github_request(
         "POST",
         "/gists",
         body={
-            "description": "Roleplay creator pack",
+            "description": pack_description(login),
             "public": True,
-            "files": {manifest_filename: {"content": manifest}},
+            "files": {name: {"content": content} for name, content in files.items()},
         },
     )
     if int(response.get("status") or 0) not in (200, 201):
@@ -769,15 +851,33 @@ async def ensure_creator_gist() -> Dict[str, Any]:
     if not new_id:
         raise CreatorPackError("GitHub created a gist but did not return its id.")
 
-    # GitHub must be able to read back what it just created. When a brand-new
-    # gist is already hidden, remember it (so no further pack is created) and
-    # explain instead of failing on the PATCH with a bare 404.
+    # GitHub must be able to read back what it just created.
     check = await fetch_gist(new_id)
     if int(check.get("status") or 0) != 200:
         save_creator_gist_id(new_id)
         raise _hidden_gist_error(new_id)
     save_creator_gist_id(new_id)
     return _gist_result(check, new_id)
+
+
+async def ensure_creator_gist(
+    initial_files: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Return the creator's pack gist, creating it on first use.
+
+    With ``initial_files`` a missing pack is created holding those files (the
+    only way to create one); without them a missing pack raises, because a
+    record has to be published before a pack exists (the first publish also
+    carries the stats manifest).
+    """
+    gist = await find_creator_gist()
+    if gist:
+        return gist
+    if not initial_files:
+        raise CreatorPackError(
+            "This account has no creator pack yet; publish a record to create one."
+        )
+    return await create_creator_gist(initial_files)
 
 
 def _check_gist_limits(existing_names: Iterable[str], files: Dict[str, str]) -> None:
@@ -802,18 +902,20 @@ async def publish_gist_files(
     files: Dict[str, str],
     *,
     existing_names: Iterable[str] = (),
-    description: str = "Roleplay creator pack",
+    description: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """PATCH new files into the pack. Existing files are never touched."""
+    """PATCH files into the pack (new records, or a replaced character record).
+
+    Other files are never touched. ``description`` is left alone unless one is
+    given, so the pack keeps the name the creator (or scanner) gave it.
+    """
     _check_gist_limits(existing_names, files)
-    response = await github_request(
-        "PATCH",
-        f"/gists/{gist_id}",
-        body={
-            "description": description,
-            "files": {name: {"content": content} for name, content in files.items()},
-        },
-    )
+    body: Dict[str, Any] = {
+        "files": {name: {"content": content} for name, content in files.items()},
+    }
+    if description:
+        body["description"] = description
+    response = await github_request("PATCH", f"/gists/{gist_id}", body=body)
     if int(response.get("status") or 0) not in (200, 201):
         raise _error_from(response)
     data = response.get("data") or {}
@@ -929,21 +1031,57 @@ async def publish_character(
     profile: Any = "",
     image_prompt: Any = "",
     opening_scene: Any = "",
+    snapshot: Any = "",
     owner: str = "",
+    replace_filename: str = "",
 ) -> Dict[str, Any]:
     """Publish one ``Character_<Slug>.md`` record into the creator pack.
 
     ``source_url`` is the optional link to the bot/role this character was copied
-    from; it is only stored when the creator supplied one.
+    from; it is only stored when the creator supplied one. ``snapshot`` is the
+    original Character Generator description, kept as ``## Generator Snapshot``.
+
+    New characters get the first free ``Character_<Slug>[_n].md`` name (a
+    byte-identical record is linked instead of duplicated). With
+    ``replace_filename`` the named record is replaced in place: same filename,
+    ``published_at``/``created`` carried over, ``updated_at`` bumped, and the
+    result says ``replaced: True``. On a brand-new account the pack gist is
+    created with this record and the stats manifest as its first files. The
+    ``ROLEPLAYCREATORPACKDATA.md`` manifest is rewritten on every publish.
     """
     display_name = _paragraph(name)
     if not display_name:
         raise CreatorPackError("A character needs a name before it can be published.")
 
     settings = get_creator_pack_config()
-    gist = await ensure_creator_gist()
-    gist_id = gist["gist_id"]
-    files = gist["files"]
+    gist = await find_creator_gist()
+    gist_id = str(gist.get("gist_id") or "")
+    files = gist.get("files") or {}
+
+    replace_name = str(replace_filename or "").strip()
+    replaced = bool(replace_name)
+    published_at = ""
+    created = ""
+    updated_at = ""
+    if replaced:
+        if not gist_id:
+            raise CreatorPackError(
+                "This account has no creator pack yet, so there is nothing to replace."
+            )
+        if not replace_name.startswith(str(settings["character_prefix"])) \
+                or not replace_name.lower().endswith(".md"):
+            raise CreatorPackError(
+                f"{replace_name} is not a {settings['character_prefix']}*.md record."
+            )
+        if replace_name not in files:
+            raise CreatorPackError(
+                f"{replace_name} is no longer in your creator pack. "
+                "Refresh the Online list and try again."
+            )
+        previous, _body = parse_frontmatter(_existing_text(files, replace_name))
+        published_at = _paragraph(previous.get("published_at"))
+        created = _paragraph(previous.get("created"))
+        updated_at = now_iso()
 
     content = character_markdown(
         name=display_name,
@@ -954,23 +1092,53 @@ async def publish_character(
         profile=profile,
         image_prompt=image_prompt,
         opening_scene=opening_scene,
+        snapshot=snapshot,
         gist_id=gist_id,
-    )
-    filename, reused = reserve_record_name(
-        files, settings["character_prefix"], slugify(display_name, "Character"), content
+        published_at=published_at,
+        created=created,
+        updated_at=updated_at,
     )
 
     uploads: Dict[str, str] = {}
-    if not reused:
+    reused = False
+    if replaced:
+        filename = replace_name
         uploads[filename] = content
-    uploads[settings["manifest_filename"]] = manifest_markdown(
+    else:
+        filename, reused = reserve_record_name(
+            files, settings["character_prefix"],
+            slugify(display_name, "Character"), content,
+        )
+        if not reused:
+            uploads[filename] = content
+
+    # The pack's main record (stats) is rewritten on every publish, including a
+    # byte-identical re-publish, so its counts always match the pack.
+    manifest = manifest_markdown(
         creator=owner or gist.get("owner") or "",
-        filenames=set(files) | set(uploads),
+        filenames=set(files) | set(uploads) | {filename},
         character_prefix=settings["character_prefix"],
         story_prefix=settings["story_prefix"],
     )
+    manifest_filename = settings["manifest_filename"]
 
-    result = await publish_gist_files(gist_id, uploads, existing_names=files)
+    if not gist_id:
+        # First record of a brand-new account: the pack is created holding the
+        # record and the manifest in the same POST (GitHub rejects an empty gist).
+        gist = await create_creator_gist(
+            {filename: content, manifest_filename: manifest}
+        )
+        gist_id = gist["gist_id"]
+        files = gist.get("files") or {}
+        result = {
+            "gist_id": gist_id,
+            "html_url": str(gist.get("html_url") or ""),
+            "files": files,
+        }
+    else:
+        uploads[manifest_filename] = manifest
+        result = await publish_gist_files(gist_id, uploads, existing_names=files)
+
     info = _file_info(result, files, filename)
     record = build_record(
         gist_id,
@@ -988,6 +1156,7 @@ async def publish_character(
         "filename": filename,
         "name": display_name,
         "reused": reused,
+        "replaced": replaced,
         "raw_url": record["raw_url"],
         "record": record,
     }
@@ -1008,16 +1177,17 @@ async def publish_story(
     """Publish one ``Story_<Slug>.md`` record plus its cast into the pack.
 
     Every cast member becomes its own immutable ``Character_<Slug>.md`` record
-    and is linked from the story's ``characters:`` frontmatter.
+    and is linked from the story's ``characters:`` frontmatter. The
+    ``ROLEPLAYCREATORPACKDATA.md`` stats manifest is rewritten on every publish.
     """
     display_name = _paragraph(name)
     if not display_name:
         raise CreatorPackError("A story needs a name before it can be published.")
 
     settings = get_creator_pack_config()
-    gist = await ensure_creator_gist()
-    gist_id = gist["gist_id"]
-    files = gist["files"]
+    gist = await find_creator_gist()
+    gist_id = str(gist.get("gist_id") or "")
+    files = gist.get("files") or {}
     uploads: Dict[str, str] = {}
     available = {str(key): value for key, value in files.items()}
 
@@ -1071,14 +1241,32 @@ async def publish_story(
     if not story_reused:
         uploads[story_file] = content
 
-    uploads[settings["manifest_filename"]] = manifest_markdown(
+    # The pack's main record (stats) is rewritten on every publish, including a
+    # byte-identical re-publish, so its counts always match the pack.
+    manifest = manifest_markdown(
         creator=owner or gist.get("owner") or "",
-        filenames=set(files) | set(uploads),
+        filenames=set(files) | set(uploads) | {story_file},
         character_prefix=settings["character_prefix"],
         story_prefix=settings["story_prefix"],
     )
+    manifest_filename = settings["manifest_filename"]
 
-    result = await publish_gist_files(gist_id, uploads, existing_names=files)
+    if not gist_id:
+        # First records of a brand-new account: the pack is created holding
+        # this story, its cast and the manifest.
+        first_files = dict(uploads or {story_file: content})
+        first_files[manifest_filename] = manifest
+        gist = await create_creator_gist(first_files)
+        gist_id = gist["gist_id"]
+        files = gist.get("files") or {}
+        result = {
+            "gist_id": gist_id,
+            "html_url": str(gist.get("html_url") or ""),
+            "files": files,
+        }
+    else:
+        uploads[manifest_filename] = manifest
+        result = await publish_gist_files(gist_id, uploads, existing_names=files)
     html_url = str(result.get("html_url") or gist.get("html_url") or "")
 
     story_info = _file_info(result, files, story_file)

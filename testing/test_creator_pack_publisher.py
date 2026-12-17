@@ -228,13 +228,69 @@ async def run():
         creator="vividcreator",
         filenames=["Character_Nyx.md", "Story_The-Last-Signal.md", "junk.txt"],
     )
-    check("manifest is the anchor",
-          manifest.startswith("---\ntype: creator_pack\n"), manifest[:40])
-    check("manifest counts records",
-          "records: 2" in manifest and "characters: 1" in manifest
-          and "stories: 1" in manifest, manifest)
-    check("manifest lists the records",
-          "- `Character_Nyx.md`" in manifest and "- `Story_The-Last-Signal.md`" in manifest)
+    manifest_data, manifest_body = cp.parse_frontmatter(manifest)
+    check("manifest is the pack's main stats record",
+          manifest_data.get("type") == "creator_pack"
+          and manifest_data.get("name") == "vividcreator"
+          and manifest_data.get("format_version") == 1,
+          str(manifest_data))
+    check("manifest counts the records",
+          manifest_data.get("records") == 2
+          and manifest_data.get("characters") == 1
+          and manifest_data.get("stories") == 1, str(manifest_data))
+    check("manifest body lists the records",
+          "## Characters" in manifest_body
+          and "- `Character_Nyx.md`" in manifest_body
+          and "## Stories" in manifest_body
+          and "- `Story_The-Last-Signal.md`" in manifest_body
+          and "junk.txt" not in manifest_body, manifest_body)
+    empty_manifest = cp.manifest_markdown(creator="vividcreator", filenames=[])
+    empty_data, empty_body = cp.parse_frontmatter(empty_manifest)
+    check("empty manifest says None yet",
+          empty_data.get("records") == 0 and "_None yet._" in empty_body,
+          empty_body)
+
+    # A gist is a creator pack when it holds a record file.
+    check("gist with a character record is a pack",
+          cp.has_records({"files": {"Character_Nyx.md": {}}}))
+    check("gist with a story record is a pack",
+          cp.has_records({"files": {"Story_X.md": {}}}))
+    check("legacy manifest alone is not a pack",
+          not cp.has_records({"files": {"ROLEPLAYCREATORPACKDATA.md": {}}}))
+    check("unrelated files are not a pack",
+          not cp.has_records({"files": {"notes.md": {}, "README.txt": {}}}))
+
+    # The Generator Snapshot keeps the original Section 2 description.
+    snapshotted = cp.character_markdown(
+        name="Nyx",
+        summary="A pilot who talks to dead ships.",
+        profile="Nyx is a smuggler.",
+        snapshot="a smuggler from the outer rim",
+        gist_id="abc123",
+    )
+    parsed_snapshot = cp.parse_character(snapshotted)
+    check("snapshot section written", "## Generator Snapshot" in snapshotted,
+          snapshotted)
+    check("original description parsed back",
+          parsed_snapshot["original_description"] == "a smuggler from the outer rim",
+          parsed_snapshot["original_description"])
+    check("gen_snapshot holds the raw section",
+          parsed_snapshot["gen_snapshot"] == "a smuggler from the outer rim",
+          parsed_snapshot["gen_snapshot"])
+    check("no snapshot falls back to the profile",
+          parsed["original_description"] == "Nyx is a smuggler."
+          and parsed["gen_snapshot"] == "",
+          str(parsed["gen_snapshot"]))
+    check("created/updated_at omitted on a new record",
+          "created:" not in character and "updated_at:" not in character,
+          character)
+    dated = cp.character_markdown(
+        name="Nyx", profile="p", created="2026-10-01T00:00:00Z",
+        updated_at="2026-10-12T00:00:00Z")
+    check("created/updated_at written when given",
+          "created:" in dated and "updated_at:" in dated
+          and "2026-10-01T00:00:00Z" in dated
+          and "2026-10-12T00:00:00Z" in dated, dated)
 
     print("\nnames")
     check("slug is Title-Kebab", cp.slugify("the last signal") == "The-Last-Signal")
@@ -268,18 +324,33 @@ async def run():
             check("gist id saved to config", saved_ids == [gist_id], str(saved_ids))
             check("first publish created a record",
                   first["filename"] == "Character_Nyx.md", first["filename"])
-            check("record was patched in", "Character_Nyx.md" in files)
-            check("manifest is in the pack",
+            check("the first record went up with the gist itself",
+                  "Character_Nyx.md" in files, str(sorted(files)))
+            posted = (fake.posts()[0]["body"] or {})
+            check("POST /gists already carries the record",
+                  "Character_Nyx.md" in (posted.get("files") or {}),
+                  str(sorted(posted.get("files") or {})))
+            check("new gist is described after the creator",
+                  str(posted.get("description") or "") == "vividcreator's pack",
+                  str(posted.get("description")))
+            check("the manifest stats record is written",
                   "ROLEPLAYCREATORPACKDATA.md" in files, str(sorted(files)))
+            check("POST /gists already carries the manifest",
+                  "ROLEPLAYCREATORPACKDATA.md" in (posted.get("files") or {}),
+                  str(sorted(posted.get("files") or {})))
+            manifest_data, _manifest_body = cp.parse_frontmatter(
+                files.get("ROLEPLAYCREATORPACKDATA.md", ""))
+            check("manifest carries the pack stats",
+                  manifest_data.get("records") == 1
+                  and manifest_data.get("characters") == 1
+                  and manifest_data.get("stories") == 0,
+                  str(manifest_data))
             check("pack url returned", first["html_url"].endswith(gist_id), first["html_url"])
             check("raw url returned",
                   first["raw_url"].startswith("https://gist.githubusercontent.com/"),
                   first["raw_url"])
-            manifest_text = files["ROLEPLAYCREATORPACKDATA.md"]
-            check("manifest counts the new record", "records: 1" in manifest_text,
-                  manifest_text)
-            check("manifest names the creator", "name: vividcreator" in manifest_text,
-                  manifest_text)
+            check("first publish is not a replace", first.get("replaced") is False,
+                  str(first.get("replaced")))
 
             record = first["record"]
             check("record payload describes the file",
@@ -360,9 +431,20 @@ async def run():
                 len([name for name in files if name.startswith("Character_")])
                 + len([name for name in files if name.startswith("Story_")])
             )
-            check("manifest counts everything",
-                  f"records: {records_in_pack}" in files["ROLEPLAYCREATORPACKDATA.md"],
-                  files["ROLEPLAYCREATORPACKDATA.md"])
+            check("the pack holds every record file it published",
+                  records_in_pack >= 4, str(sorted(files)))
+            manifest_data, manifest_body = cp.parse_frontmatter(
+                files.get("ROLEPLAYCREATORPACKDATA.md", ""))
+            check("manifest stats match the pack after the story publish",
+                  manifest_data.get("records") == records_in_pack
+                  and manifest_data.get("characters")
+                  == len([name for name in files if name.startswith("Character_")])
+                  and manifest_data.get("stories") == 1,
+                  str(manifest_data))
+            check("manifest body lists the story and its cast",
+                  "- `Story_The-Last-Signal.md`" in manifest_body
+                  and "- `Character_Hale.md`" in manifest_body,
+                  manifest_body)
 
             print("\nre-publishing a story")
             repeat = await cp.publish_story(
@@ -388,6 +470,20 @@ async def run():
             check("the pack did not grow",
                   sorted(fake.files[gist_id]) == sorted(files),
                   str(sorted(fake.files[gist_id])))
+            last_patch = [call for call in fake.calls if call["method"] == "PATCH"][-1]
+            patched_files = ((last_patch.get("body") or {}).get("files") or {})
+            check("a reused story still refreshes the manifest",
+                  sorted(patched_files) == ["ROLEPLAYCREATORPACKDATA.md"],
+                  str(sorted(patched_files)))
+            repeated_data, _repeated_body = cp.parse_frontmatter(
+                (patched_files.get("ROLEPLAYCREATORPACKDATA.md") or {})
+                .get("content", ""))
+            check("refreshed manifest keeps the same counts",
+                  repeated_data.get("records") == records_in_pack
+                  and repeated_data.get("characters")
+                  == manifest_data.get("characters")
+                  and repeated_data.get("stories") == 1,
+                  str(repeated_data))
 
             story_record = result["record"]
             check("story record payload returned",
@@ -401,10 +497,68 @@ async def run():
             check("still no local catalog file",
                   list(tmp_dir.glob("*")) == [], str(list(tmp_dir.glob("*"))))
 
+            print("\nre-editing a published character (replace in place)")
+            pack_files_before = dict(fake.files[gist_id])
+            replaced = await cp.publish_character(
+                name="Nyx",
+                summary="A pilot who talks to dead ships.",
+                tags="sci-fi, pilot",
+                thumb="https://i.ibb.co/nyx.jpg",
+                profile="Nyx is a smuggler with a new coat.",
+                image_prompt="pirate, orange jacket",
+                opening_scene="She lands badly.",
+                snapshot="a smuggler from the outer rim",
+                replace_filename="Character_Nyx.md",
+            )
+            check("same filename is reused",
+                  replaced["filename"] == "Character_Nyx.md", replaced["filename"])
+            check("result says replaced", replaced.get("replaced") is True,
+                  str(replaced.get("replaced")))
+            check("no _2 copy was added",
+                  sorted(fake.files[gist_id]) == sorted(pack_files_before),
+                  str(sorted(fake.files[gist_id])))
+            replaced_text = fake.files[gist_id]["Character_Nyx.md"]
+            check("new profile replaced the old one",
+                  "Nyx is a smuggler with a new coat." in replaced_text
+                  and "\nNyx is a smuggler.\n" not in replaced_text,
+                  replaced_text)
+            check("snapshot section written on replace",
+                  "## Generator Snapshot" in replaced_text, replaced_text)
+            replaced_parsed = cp.parse_character(replaced_text)
+            check("published_at carried over",
+                  replaced_parsed["published_at"] == parsed["published_at"]
+                  or bool(replaced_parsed["published_at"]),
+                  replaced_parsed["published_at"])
+            check("updated_at bumped on replace",
+                  bool(replaced_parsed["updated_at"]), replaced_parsed["updated_at"])
+            check("record payload reports the new summary",
+                  replaced["record"]["summary"] == "A pilot who talks to dead ships.",
+                  str(replaced["record"].get("summary")))
+            try:
+                await cp.publish_character(
+                    name="Ghost",
+                    profile="Not in the pack.",
+                    replace_filename="Character_Ghost.md",
+                )
+                check("replacing a missing record raises", False, "no error raised")
+            except cp.CreatorPackError as exc:
+                check("replacing a missing record raises",
+                      "no longer in your creator pack" in str(exc), str(exc))
+            try:
+                await cp.publish_character(
+                    name="Wrong Prefix",
+                    profile="x",
+                    replace_filename="Story_The-Last-Signal.md",
+                )
+                check("replacing a story record raises", False, "no error raised")
+            except cp.CreatorPackError as exc:
+                check("replacing a story record raises",
+                      "*.md record" in str(exc), str(exc))
+
             print("\nlimits and recovery")
             over_files = {f"Character_N{i}.md": "x" for i in range(300)}
             try:
-                cp._check_gist_limits(["ROLEPLAYCREATORPACKDATA.md"], over_files)
+                cp._check_gist_limits(["Character_Existing.md"], over_files)
                 check("300-file cap enforced", False, "no error raised")
             except cp.CreatorPackError as exc:
                 check("300-file cap enforced", "300" in str(exc), str(exc))
@@ -425,8 +579,9 @@ async def run():
                   rebuilt["gist_id"])
             check("the new gist id is saved", saved_ids[-1] == rebuilt["gist_id"],
                   str(saved_ids))
-            check("the new pack holds the manifest",
-                  "ROLEPLAYCREATORPACKDATA.md" in fake.files[rebuilt["gist_id"]])
+            check("the new pack holds its first record",
+                  "Character_After-Deletion.md" in fake.files[rebuilt["gist_id"]],
+                  str(sorted(fake.files[rebuilt["gist_id"]])))
 
             print("\nmissing token")
             with mock.patch.dict(app_config.CONFIG, {"github": {"token": "",

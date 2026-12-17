@@ -10,6 +10,7 @@ Run:  python testing/test_web_store.py
 """
 
 import asyncio
+import json
 import sys
 import tempfile
 import shutil
@@ -235,6 +236,13 @@ async def run():
             check("Stories tab remains", 'id="tabStories"' in browser_html)
             check("Roles tab removed", 'id="tabRoles"' not in browser_html)
             check("Personas tab removed", 'id="tabPersonas"' not in browser_html)
+            check("Curated source button present", 'id="srcCurated"' in browser_html)
+            check("Community source button present", 'id="srcCommunity"' in browser_html)
+            check("Local source button present", 'id="srcLocal"' in browser_html)
+            # Local is just Name!local: there is no Local/Online state filter,
+            # and the Browser has no edit UI (editing lives in the generator).
+            check("local state dropdown removed", 'id="stateSel"' not in browser_html)
+            check("local state wrapper removed", 'id="stateWrap"' not in browser_html)
             prompt_response = await client.get("/api/llm_prompts")
             prompt_data = await prompt_response.json()
             check("Story Creator prompts remain", "story_creator" in prompt_data)
@@ -509,6 +517,113 @@ async def run():
             check("not installed -> 404", resp.status == 404,
                   f"got {resp.status}")
 
+            # --- /api/store merges both index halves ----------------------
+            print("\n/api/store merges scan_data.json + scan_data_community.json")
+            curated_half = {
+                "gists": {PACK_GIST_ID: {"owner": "tester", "tier": "curated"}},
+                "characters": {
+                    f"{PACK_GIST_ID}:Character_Ada-Lovelace.md": {
+                        "filename": "Character_Ada-Lovelace.md",
+                        "gist_id": PACK_GIST_ID,
+                        "owner": "tester",
+                        "tier": "curated",
+                    },
+                },
+                "stories": {},
+                "tag_rank": {"SFW": 0},
+            }
+            community_half = {
+                "gists": {GIST_ID: {"owner": "someone", "tier": "community"}},
+                "characters": {
+                    f"{GIST_ID}:Character_Solo.md": {
+                        "filename": "Character_Solo.md",
+                        "gist_id": GIST_ID,
+                        "owner": "someone",
+                        "tier": "community",
+                    },
+                },
+                "stories": {},
+            }
+            both_halves = {
+                "files": {
+                    web_server.STORE_DB_FILENAME: {
+                        "content": json.dumps(curated_half),
+                        "truncated": False,
+                        "raw_url": "",
+                    },
+                    web_server.STORE_COMMUNITY_DB_FILENAME: {
+                        "content": json.dumps(community_half),
+                        "truncated": False,
+                        "raw_url": "",
+                    },
+                }
+            }
+
+            async def merged_fetch_gist(session, gist_id):
+                if gist_id == web_server.STORE_GIST_ID:
+                    return both_halves
+                return await fake_fetch_gist(session, gist_id)
+
+            # Drive the real _fetch_store_db (captured before it was stubbed).
+            web_server._fetch_store_db = originals["_fetch_store_db"]
+            web_server._fetch_gist = merged_fetch_gist
+            web_server._read_gist_file = fake_read_gist_file
+            web_server._store_cache.update(fetched_at=0.0, data=None)
+            resp = await client.get("/api/store")
+            data = await resp.json()
+            check("merged store status 200", resp.status == 200,
+                  f"got {resp.status} {str(data)[:200]}")
+            check("curated records kept",
+                  f"{PACK_GIST_ID}:Character_Ada-Lovelace.md" in data["characters"],
+                  str(list(data["characters"])))
+            check("community records merged in",
+                  f"{GIST_ID}:Character_Solo.md" in data["characters"],
+                  str(list(data["characters"])))
+            check("records keep their tier",
+                  data["characters"][f"{PACK_GIST_ID}:Character_Ada-Lovelace.md"]
+                  .get("tier") == "curated"
+                  and data["characters"][f"{GIST_ID}:Character_Solo.md"]
+                  .get("tier") == "community",
+                  str(data["characters"])[:200])
+            check("gists from both halves merged",
+                  PACK_GIST_ID in data["gists"] and GIST_ID in data["gists"],
+                  str(list(data["gists"])))
+            check("tag_rank preserved through the merge",
+                  data.get("tag_rank") == {"SFW": 0}, str(data.get("tag_rank")))
+
+            # A record without a tier is tagged by the half it came from.
+            curated_half["characters"][
+                f"{PACK_GIST_ID}:Character_Ada-Lovelace.md"].pop("tier")
+            curated_half["gists"][PACK_GIST_ID].pop("tier")
+            both_halves["files"][web_server.STORE_DB_FILENAME]["content"] = \
+                json.dumps(curated_half)
+            web_server._store_cache.update(fetched_at=0.0, data=None)
+            data = await (await client.get("/api/store")).json()
+            check("missing record tier is filled from the curated half",
+                  data["characters"][f"{PACK_GIST_ID}:Character_Ada-Lovelace.md"]
+                  .get("tier") == "curated", str(data["characters"])[:200])
+            check("missing gist tier is filled from the curated half",
+                  data["gists"][PACK_GIST_ID].get("tier") == "curated",
+                  str(data["gists"]))
+
+            # The community half is optional.
+            del both_halves["files"][web_server.STORE_COMMUNITY_DB_FILENAME]
+            web_server._store_cache.update(fetched_at=0.0, data=None)
+            resp = await client.get("/api/store")
+            data = await resp.json()
+            check("curated-only store still loads",
+                  resp.status == 200
+                  and f"{PACK_GIST_ID}:Character_Ada-Lovelace.md" in data["characters"]
+                  and f"{GIST_ID}:Character_Solo.md" not in data["characters"],
+                  f"got {resp.status} {str(data)[:200]}")
+
+            # Neither half: an error the browser can show.
+            both_halves["files"].clear()
+            web_server._store_cache.update(fetched_at=0.0, data=None)
+            resp = await client.get("/api/store")
+            check("no index file -> 502", resp.status == 502,
+                  f"got {resp.status}")
+            check("missing-file error explains", "error" in await resp.json())
 
     finally:
         for name, value in originals.items():

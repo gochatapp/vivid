@@ -2,11 +2,11 @@
  *
  * Builds a story in the browser and publishes it into the creator's pack gist
  * (see system/creator_pack.py): one Story_<Slug>.md record with a frontmatter
- * block, one Character_<Slug>.md record per cast member, and the
- * ROLEPLAYCREATORPACKDATA.md manifest. Nothing is kept in localStorage: the page
- * holds the story in memory, the backend uploads new images to ImgBB and adds
- * the records to the pack. Records are immutable -- publishing the same name
- * again adds a _2 file instead of overwriting the first one. */
+ * block and one Character_<Slug>.md record per cast member. Nothing is kept in
+ * localStorage: the page holds the story in memory, the backend uploads new
+ * images to ImgBB and adds the records to the pack. Story records are
+ * immutable -- publishing the same name again adds a _2 file instead of
+ * overwriting the first one. */
 
 "use strict";
 

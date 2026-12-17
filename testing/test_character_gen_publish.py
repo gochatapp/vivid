@@ -41,6 +41,10 @@ async def run():
         root = Path(temp_dir)
         personas_dir = root / "chats" / "personas"
         roles_dir = root / "chats" / "roles"
+        backups_dir = root / "chats" / "backups"
+        stories_dir = root / "stories"
+        for folder in (personas_dir, roles_dir, backups_dir, stories_dir):
+            folder.mkdir(parents=True)
         payload = {
             "name": "Ada Lovelace",
             "character_description": "Name: Ada Lovelace\nSpecies: Human",
@@ -50,6 +54,9 @@ async def run():
 
         with mock.patch.object(ws, "CHAT_PERSONAS_DIR", personas_dir), \
              mock.patch.object(ws, "CHAT_ROLES_DIR", roles_dir), \
+             mock.patch.object(ws, "CHAT_BACKUPS_DIR", backups_dir), \
+             mock.patch.object(ws, "STORIES_DIR", stories_dir), \
+             mock.patch.object(ws, "BASE_DIR", root), \
              mock.patch.object(ws, "character_image_for_saving", side_effect=fake_image_for_saving):
             async with TestClient(TestServer(ws.create_web_app())) as client:
                 page = await client.get("/character_gen")
@@ -78,8 +85,7 @@ async def run():
                 assert "image_base64: imageBase64 || \"\"" in page_body
                 assert "result.thumb_warning" in page_body
                 assert page_body.index("onlineResult = await publishCharacterOnline") < page_body.index("localResult = await saveCharacterLocally")
-                assert 'onlineResult.id' in page_body
-                assert "gist_id: gistId" in page_body
+                assert "onlineResult.url" in page_body
                 assert 'mode === "online" || contentType === "role"' in page_body
                 assert 'contentType === "role" ? openingSceneInput.value.trim() : ""' in page_body
                 assert '"/api/character_gen_image/frame"' in page_body
@@ -88,6 +94,32 @@ async def run():
                 assert 'id="toggleAnimationButton"' in page_body
                 assert "PLAY_ANIMATION_NOTE" in page_body
                 assert "renderImageAnimation" in page_body
+
+                # One "Edit a Character" dropdown right below the LLM
+                # Configuration section: it scans the local Name!local roles and
+                # personas plus the user's own published records. The old
+                # three-picker "Load a Character" block is gone.
+                assert 'id="editCharacterBar"' in page_body
+                assert 'id="editCharacterSelect"' in page_body
+                assert 'id="editTargetStatus"' in page_body
+                assert (
+                    page_body.index('id="llmConfigurationSection"')
+                    < page_body.index('id="editCharacterSelect"')
+                    < page_body.index("2. Character Description")
+                )
+                assert 'id="loadCharacterSection"' not in page_body
+                assert 'id="localRolesSelect"' not in page_body
+                assert 'id="localPersonasSelect"' not in page_body
+                assert 'id="onlineRecordsSelect"' not in page_body
+                assert '"/api/character_gen/local"' in page_body
+                assert '"/api/character_gen/online"' in page_body
+                assert "let editTarget = null;" in page_body
+                assert "resetEditTarget();" in page_body
+                assert "overwrite: true, stem: editTarget.stem" in page_body
+                assert "payload.replace = true;" in page_body
+                assert "New character — nothing selected." in page_body
+                # Local saves are always Name!local: the client sends no gist id.
+                assert "gist_id: gistId" not in page_body
 
 
                 # The animated-WebP probe handed to browsers is a real 2-frame
@@ -112,24 +144,51 @@ async def run():
                 )
                 result = await response.json()
                 assert response.status == 200, result
-                assert result["name"] == "Ada_Lovelace"
-                assert (personas_dir / "Ada_Lovelace.md").read_text(encoding="utf-8") == payload["character_description"]
-                assert (personas_dir / "Ada_Lovelace.jpg").read_bytes() == b"jpeg image"
-                assert not (personas_dir / "Ada_Lovelace+opening_scene.md").exists()
+                # A new local save is stored in the local state: Name!local.
+                assert result["name"] == "Ada_Lovelace!local"
+                assert (personas_dir / "Ada_Lovelace!local.md").read_text(encoding="utf-8") == payload["character_description"]
+                assert (personas_dir / "Ada_Lovelace!local.jpg").read_bytes() == b"jpeg image"
+                assert not (personas_dir / "Ada_Lovelace!local+opening_scene.md").exists()
 
                 duplicate = await client.post(
                     "/api/character_gen/save_local",
                     json={**payload, "type": "persona", "character_description": "Changed"},
                 )
                 assert duplicate.status == 409
-                assert (personas_dir / "Ada_Lovelace.md").read_text(encoding="utf-8") == payload["character_description"]
+                assert (personas_dir / "Ada_Lovelace!local.md").read_text(encoding="utf-8") == payload["character_description"]
 
-                invalid_gist_id = await client.post(
+                # Re-editing a local character overwrites the same stem verbatim.
+                edited = await client.post(
                     "/api/character_gen/save_local",
-                    json={**payload, "type": "role", "gist_id": "../bad"},
+                    json={
+                        **payload,
+                        "type": "persona",
+                        "character_description": "Name: Ada Lovelace\nSpecies: Human\nEdited.",
+                        "overwrite": True,
+                        "stem": "Ada_Lovelace!local",
+                    },
                 )
-                assert invalid_gist_id.status == 400
+                edited_result = await edited.json()
+                assert edited.status == 200, edited_result
+                assert edited_result["name"] == "Ada_Lovelace!local"
+                assert edited_result.get("overwritten") is True
+                assert (personas_dir / "Ada_Lovelace!local.md").read_text(encoding="utf-8").endswith("Edited.")
+                assert (personas_dir / "Ada_Lovelace!local.jpg").read_bytes() == b"jpeg image"
 
+                untouched = await client.post(
+                    "/api/character_gen/save_local",
+                    json={**payload, "type": "persona", "character_description": "Again"},
+                )
+                assert untouched.status == 409
+
+                unsafe_stem = await client.post(
+                    "/api/character_gen/save_local",
+                    json={**payload, "type": "persona", "overwrite": True, "stem": "../escape"},
+                )
+                assert unsafe_stem.status == 400
+
+                # A save that also published online still lands on Name!local:
+                # a gist id in the payload is ignored, never part of the stem.
                 role = await client.post(
                     "/api/character_gen/save_local",
                     json={
@@ -140,11 +199,29 @@ async def run():
                 )
                 role_result = await role.json()
                 assert role.status == 200, role_result
-                role_stem = "Ada_Lovelace!12cb42f3283180898c29004e2f475bee"
+                role_stem = "Ada_Lovelace!local"
                 assert role_result["name"] == role_stem
                 assert (roles_dir / f"{role_stem}.md").exists()
                 assert (roles_dir / f"{role_stem}.jpg").read_bytes() == b"jpeg image"
                 assert (roles_dir / f"{role_stem}+opening_scene.md").read_text(encoding="utf-8") == payload["opening_scene"]
+
+                # Re-editing that local role overwrites the same !local stem.
+                relinked = await client.post(
+                    "/api/character_gen/save_local",
+                    json={
+                        **payload,
+                        "type": "role",
+                        "character_description": "Name: Ada Lovelace\nSpecies: Human\nEdited online copy.",
+                        "opening_scene": "",
+                        "overwrite": True,
+                        "stem": role_stem,
+                    },
+                )
+                relinked_result = await relinked.json()
+                assert relinked.status == 200, relinked_result
+                assert relinked_result["name"] == role_stem
+                assert (roles_dir / f"{role_stem}.md").read_text(encoding="utf-8").endswith("Edited online copy.")
+                assert not (roles_dir / f"{role_stem}+opening_scene.md").exists()
 
                 # An animated WebP portrait is saved as .webp, not .jpg.
                 animated = await client.post(
@@ -158,28 +235,109 @@ async def run():
                 )
                 animated_result = await animated.json()
                 assert animated.status == 200, animated_result
-                assert (personas_dir / "Grace_Hopper.md").exists()
-                assert (personas_dir / "Grace_Hopper.webp").read_bytes() == b"webp image"
-                assert not (personas_dir / "Grace_Hopper.jpg").exists()
-                assert any(path.endswith("Grace_Hopper.webp") for path in animated_result["files"])
+                assert animated_result["name"] == "Grace_Hopper!local"
+                assert (personas_dir / "Grace_Hopper!local.md").exists()
+                assert (personas_dir / "Grace_Hopper!local.webp").read_bytes() == b"webp image"
+                assert not (personas_dir / "Grace_Hopper!local.jpg").exists()
+                assert any(path.endswith("Grace_Hopper!local.webp") for path in animated_result["files"])
+
+                # Only Name!local files are local. An installed copy of a
+                # published record (Name!<gist_id>) must not be listed.
+                installed_stem = "Alice_Vance!22ceb42f3283180898c29004e2f475bee"
+                installed_file = personas_dir / f"{installed_stem}.md"
+                installed_file.write_text("Name: Alice Vance\nSpecies: Human", encoding="utf-8")
+
+                print("\nlocal pickers (GET /api/character_gen/local + load)")
+                resp = await client.get("/api/character_gen/local")
+                listing = await resp.json()
+                assert resp.status == 200, listing
+                role_entries = {entry["stem"]: entry for entry in listing["roles"]}
+                persona_entries = {entry["stem"]: entry for entry in listing["personas"]}
+                assert role_stem in role_entries, role_entries
+                assert role_entries[role_stem]["name"] == "Ada Lovelace"
+                assert "state" not in role_entries[role_stem]
+                assert "gist_id" not in role_entries[role_stem]
+                assert "Ada_Lovelace!local" in persona_entries, persona_entries
+                assert persona_entries["Ada_Lovelace!local"]["name"] == "Ada Lovelace"
+                assert installed_stem not in persona_entries, persona_entries
+                assert all(entry["stem"].endswith("!local") for entry in persona_entries.values())
+                assert all("+opening_scene" not in stem for stem in persona_entries)
+                assert listing["stories"] == []
+
+                resp = await client.get(
+                    "/api/character_gen/local/load",
+                    params={"kind": "role", "stem": role_stem},
+                )
+                loaded = await resp.json()
+                assert resp.status == 200, loaded
+                assert loaded["description"].endswith("Edited online copy.")
+                assert loaded["name"] == "Ada Lovelace"
+                assert "state" not in loaded
+                assert "gist_id" not in loaded
+                assert loaded["image_data_url"].startswith("data:image/jpeg;base64,")
+                assert loaded["opening_scene"] == ""
+
+                # The published record's file is not a local character: no load.
+                resp = await client.get(
+                    "/api/character_gen/local/load",
+                    params={"kind": "persona", "stem": installed_stem},
+                )
+                assert resp.status == 404
+                installed_file.unlink()
+
+                resp = await client.get(
+                    "/api/character_gen/local/load",
+                    params={"kind": "persona", "stem": "Nobody!local"},
+                )
+                assert resp.status == 404
+
+                resp = await client.get(
+                    "/api/character_gen/local/load",
+                    params={"kind": "persona", "stem": "../etc"},
+                )
+                assert resp.status == 400
+
+                print("\nPOST /api/local_delete")
+                resp = await client.post(
+                    "/api/local_delete",
+                    json={"kind": "persona", "stem": "Ada_Lovelace!local"},
+                )
+                deleted = await resp.json()
+                assert resp.status == 200, deleted
+                assert deleted["ok"] is True
+                assert "local_deletes" in deleted["backup"]
+                assert not (personas_dir / "Ada_Lovelace!local.md").exists()
+                assert not (personas_dir / "Ada_Lovelace!local.jpg").exists()
+                backup_dir = root / deleted["backup"]
+                assert (backup_dir / "Ada_Lovelace!local.md").exists()
+                assert (backup_dir / "Ada_Lovelace!local.jpg").exists()
+
+                resp = await client.post(
+                    "/api/local_delete",
+                    json={"kind": "persona", "stem": "Ada_Lovelace!local"},
+                )
+                assert resp.status == 404
+
+                resp = await client.post(
+                    "/api/local_delete",
+                    json={"kind": "story", "stem": "x"},
+                )
+                assert resp.status == 400
 
         assert [path.stem for path in get_chat_role_files(roles_dir)] == [role_stem]
         assert [path.stem for path in get_chat_persona_files(personas_dir)] == [
-            "Ada_Lovelace",
-            "Grace_Hopper",
+            "Grace_Hopper!local",
         ]
         with mock.patch.object(content, "CHAT_ROLES_DIR", roles_dir), \
              mock.patch.object(content, "CHAT_PERSONAS_DIR", personas_dir):
-            role_content = content.get_role_content(
-                "Ada_Lovelace!12cb42f3283180898c29004e2f475bee"
-            )
-            persona_content = content.get_persona_content("Ada_Lovelace")
+            role_content = content.get_role_content(role_stem)
+            persona_content = content.get_persona_content("Grace_Hopper!local")
             assert role_content.startswith("You will answer as the character described")
-            assert payload["character_description"] in role_content
+            assert "Edited online copy." in role_content
             assert role_content.rstrip().endswith("[END OF ROLE: Ada Lovelace]")
             assert persona_content.startswith("USER PERSONA - context for the user")
-            assert payload["character_description"] in persona_content
-            assert persona_content.rstrip().endswith("[END OF USER PERSONA: Ada Lovelace]")
+            assert "Name: Grace Hopper\nSpecies: Human" in persona_content
+            assert persona_content.rstrip().endswith("[END OF USER PERSONA: Grace Hopper]")
 
     print("Character Generator local publishing and Gist wiring passed.")
     return True

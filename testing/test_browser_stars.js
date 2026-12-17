@@ -158,6 +158,7 @@ function makeCardElement() {
     ".stars-row": row,
     ".desc": desc,
     ".tags": tags,
+    ".card-actions": actions,
     ".installBtnRole": installBtnRole,
     ".installBtnPersona": installBtnPersona,
     ".installStatus": installStatus,
@@ -309,6 +310,46 @@ async function runFile(scriptPath) {
         localCardWithoutSubtitle.querySelector(".name").textContent === "Test Story");
   check("local card sets the star tooltip",
         localStars.title === "5 of 5 - completeness rating", localStars.title);
+
+  // Local cards come from /api/character_gen/local (only Name!local stems).
+  // They have no edit UI and no install targets: Delete is the only action and
+  // the thumbnail is not a link.
+  console.log("\nlocal cards");
+  const localRoleCard = local.card({
+    ...ITEM,
+    kind: "characters",
+    localKind: "role",
+    localStem: "Ada_Lovelace!local"
+  });
+  const localRoleNodes = walk(localRoleCard);
+  check("local card hides every install button",
+        localRoleCard.actions.installRole.hidden === true &&
+        localRoleCard.actions.installPersona.hidden === true &&
+        localRoleCard.actions.uninstallRole.hidden === true &&
+        localRoleCard.actions.uninstallPersona.hidden === true);
+  check("local card has no edit button",
+        !localRoleNodes.some(n => /^Edit (Role|Persona)$/.test(String(n.textContent || ""))),
+        localRoleNodes.map(n => n.textContent).filter(Boolean).join(" | "));
+  if (!vm.runInContext("staticBrowser", local)) {
+    check("local card offers Delete",
+          localRoleNodes.some(n => n.textContent === "Delete"));
+  }
+  check("local card thumbnail is not a link",
+        localRoleCard.querySelector(".thumbLink").attributes.href === undefined,
+        String(localRoleCard.querySelector(".thumbLink").attributes.href));
+  const localItem = local.localCharacterItem("role", {
+    stem: "Ada_Lovelace!local",
+    name: "Ada Lovelace",
+    file: "Ada_Lovelace!local.md"
+  });
+  check("local item is owned by Local", localItem.owner === "Local", localItem.owner);
+  check("local item has no local/online state", localItem.state === undefined,
+        String(localItem.state));
+  check("local item keeps its kind and stem",
+        localItem.localKind === "role" && localItem.localStem === "Ada_Lovelace!local");
+  check("the local/online state filter is gone",
+        vm.runInContext("typeof localState", local) === "undefined",
+        vm.runInContext("typeof localState", local));
 
   const localNoQuality = local.card({ ...ITEM, quality: 0 });
   check("unrated local card keeps hidden stars (no row-removal crash)",
@@ -604,6 +645,68 @@ async function runFile(scriptPath) {
   check("later cards resolve the occupation without refetching",
         cachedCard.occupation.textContent === "Dock worker" && occFetches.length === 1,
         cachedCard.occupation.textContent + " fetches=" + occFetches.length);
+
+  // --- Male / Female / SFW Female / NSFW Female sort options --------------
+  // These entries filter on the lead character tag ("Male Lead" /
+  // "Female Lead") and, for SFW/NSFW Female, on the content rating tags too.
+  console.log("\ngender sort filters");
+  local.__genderStore = local.normalizeStoreData({
+    characters: [
+      { filename: "Character_Ada-Lovelace.md", gist_id: GIST, name: "Ada Lovelace",
+        tags: ["sfw", "female lead", "romance"], quality: 4,
+        published_at: "2026-01-01T00:00:00Z" },
+      { filename: "Character_Grace-Hopper.md", gist_id: GIST, name: "Grace Hopper",
+        tags: ["NSFW", "Female Lead"], quality: 3,
+        published_at: "2026-01-02T00:00:00Z" },
+      { filename: "Character_Mira-Vale.md", gist_id: GIST, name: "Mira Vale",
+        tags: ["Mature", "Female Lead"], quality: 5,
+        published_at: "2026-01-03T00:00:00Z" },
+      { filename: "Character_Marcus-Vale.md", gist_id: GIST, name: "Marcus Vale",
+        tags: ["SFW", "Male Lead"], quality: 2,
+        published_at: "2026-01-04T00:00:00Z" },
+      { filename: "Character_Rook.md", gist_id: GIST, name: "Rook",
+        tags: ["NSFW", "Male Lead"], quality: 5,
+        published_at: "2026-01-05T00:00:00Z" },
+      { filename: "Character_Sam.md", gist_id: GIST, name: "Sam",
+        tags: ["SFW", "Nonbinary Lead"], quality: 5,
+        published_at: "2026-01-06T00:00:00Z" },
+      { filename: "Character_Untagged.md", gist_id: GIST, name: "Untagged",
+        tags: [], quality: 1, published_at: "2026-01-07T00:00:00Z" }
+    ],
+    stories: []
+  });
+  vm.runInContext(
+    "DATA = __genderStore; mode = 'characters'; source = 'curated';" +
+    "activeContrib = 'all'; activeTags = []; searchQuery = ''; currentPage = 1;",
+    local);
+  const namesFor = (order) => {
+    vm.runInContext(`sortOrder = ${JSON.stringify(order)};`, local);
+    return local.filteredItems().map(r => r.charactername).join(",");
+  };
+  check("SFW keeps its existing filter, lowercased lead tags included",
+        namesFor("sfw-stars-date") === "Sam,Ada Lovelace,Marcus Vale,Untagged",
+        namesFor("sfw-stars-date"));
+  check("NSFW keeps its existing filter",
+        namesFor("nsfw-stars-date") === "Rook,Mira Vale,Grace Hopper",
+        namesFor("nsfw-stars-date"));
+  check("Male lists every Male Lead, SFW and NSFW, by stars then date",
+        namesFor("male-stars-date") === "Rook,Marcus Vale",
+        namesFor("male-stars-date"));
+  check("Female lists every Female Lead, SFW and NSFW, by stars then date",
+        namesFor("female-stars-date") === "Mira Vale,Ada Lovelace,Grace Hopper",
+        namesFor("female-stars-date"));
+  check("SFW Female keeps SFW and untagged Female Leads only",
+        namesFor("sfw-female-stars-date") === "Ada Lovelace",
+        namesFor("sfw-female-stars-date"));
+  check("NSFW Female keeps adult-tagged Female Leads only",
+        namesFor("nsfw-female-stars-date") === "Mira Vale,Grace Hopper",
+        namesFor("nsfw-female-stars-date"));
+  check("lead filters leave nonbinary and untagged cards out",
+        namesFor("male-stars-date") + "|" + namesFor("female-stars-date")
+          === "Rook,Marcus Vale|Mira Vale,Ada Lovelace,Grace Hopper");
+  ["male-stars-date", "female-stars-date", "sfw-female-stars-date", "nsfw-female-stars-date"]
+    .forEach(order => check(`${order} reports the filtered-empty message hint`,
+      vm.runInContext(`FILTER_SORT_ORDERS.has(${JSON.stringify(order)})`, local)));
 }
 
 async function main() {
@@ -617,6 +720,25 @@ async function main() {
   check("story tab remains", browserHtml.includes('id="tabStories"'));
   check("role tab removed", !browserHtml.includes('id="tabRoles"'));
   check("persona tab removed", !browserHtml.includes('id="tabPersonas"'));
+  // The Male/Female menu entries filter on the lead character tags; the first
+  // option stays SFW/Stars/Date because it is the default sort.
+  const firstSortOption = browserHtml.indexOf("<option value=\"sfw-stars-date\">");
+  check("sort menu keeps SFW/Stars/Date as its first option",
+        firstSortOption > 0 &&
+        firstSortOption < browserHtml.indexOf("<option value=\"nsfw-stars-date\">"),
+        "SFW/Stars/Date must stay the first <option>");
+  [[ "male-stars-date", "Male" ],
+   [ "female-stars-date", "Female" ],
+   [ "sfw-female-stars-date", "SFW Female" ],
+   [ "nsfw-female-stars-date", "NSFW Female" ]].forEach(([ value, label ]) => {
+    check(`sort menu offers ${label}`,
+          browserHtml.includes(`<option value="${value}">${label}</option>`),
+          `${value} / ${label}`);
+  });
+  // Local is simply every Name!local character: no Local/Online state filter.
+  check("local source button present", browserHtml.includes('id="srcLocal"'));
+  check("no local state dropdown", !browserHtml.includes('id="stateSel"'));
+  check("no local state wrapper", !browserHtml.includes('id="stateWrap"'));
   check("static copy labels are styled", browserHtml.includes(".copyLabel"));
   // The occupation subtitle sits directly under the character name.
   const nameIdx = browserHtml.indexOf('<h2 class="name"></h2>');

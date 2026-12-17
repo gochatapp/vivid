@@ -159,6 +159,10 @@ for d in [
 # publishes. The settings live under ``github:`` in config.yaml so they can be
 # changed in one place; the defaults below keep a config without that block
 # working, and ``creator_gist_id`` is filled in automatically on first publish.
+# ``manifest_filename`` is the pack's main stats record (rewritten on every
+# publish with the record counts). It is not what makes a gist a creator pack:
+# a gist is a pack when it holds at least one ``Character_*.md`` / ``Story_*.md``
+# record.
 
 CREATOR_PACK_DEFAULTS: Dict[str, Any] = {
     "token": "",

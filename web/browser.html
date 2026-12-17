@@ -396,6 +396,24 @@
     
     <!-- Sidebar / Filters (3 Cols) -->
     <aside id="sidebar" class="md:col-span-2 space-y-4 bg-[#161f2e] border border-slate-800/80 rounded-2xl p-4 shadow-xl">
+      <!-- Storage Source: Curated | Community | Local -->
+      <div class="sideSection space-y-2">
+        <label class="sideLabel">Source</label>
+        <nav class="space-y-1" id="sourceNav">
+          <button id="srcCurated" type="button" class="tab active" title="Packs of the curated creators">
+            <i class="fa-solid fa-star w-4"></i> Curated
+          </button>
+          <button id="srcCommunity" type="button" class="tab" title="Packs published by everyone else">
+            <i class="fa-solid fa-users w-4"></i> Community
+          </button>
+          <button id="srcLocal" type="button" class="tab" title="Characters saved on this computer (Name!local)">
+            <i class="fa-solid fa-hard-drive w-4"></i> Local
+          </button>
+        </nav>
+      </div>
+
+      <hr class="border-slate-800/80" />
+
       <!-- Section Tabs -->
       <nav class="sideSection space-y-1">
         <button id="tabCharacters" class="tab active">
@@ -446,6 +464,10 @@
           <select id="sortSel" title="Sort order" class="rounded-xl px-3 py-1.5 text-xs">
             <option value="sfw-stars-date">SFW/Stars/Date</option>
             <option value="nsfw-stars-date">NSFW/Stars/Date</option>
+            <option value="male-stars-date">Male</option>
+            <option value="female-stars-date">Female</option>
+            <option value="sfw-female-stars-date">SFW Female</option>
+            <option value="nsfw-female-stars-date">NSFW Female</option>
             <option value="stars-newest">Stars/Newest</option>
             <option value="stars-oldest">Stars/Oldest</option>
             <option value="newest">Newest</option>
@@ -493,6 +515,6 @@
   </template>
 
   <!-- External Script -->
-  <script src="/static/app.js?v=26"></script>
+  <script src="/static/app.js?v=27"></script>
 </body>
 </html>

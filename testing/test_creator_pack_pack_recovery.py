@@ -31,7 +31,22 @@ from system import creator_pack as cp  # noqa: E402
 PASS = 0
 FAIL = 0
 
-MANIFEST = "ROLEPLAYCREATORPACKDATA.md"
+# Packs carry a stats manifest, but detection is record based: a pack is a gist
+# holding at least one record file.
+RECORD = "Character_Existing.md"
+RECORD_TEXT = (
+    "---\n"
+    "type: character\n"
+    "name: Existing\n"
+    "slug: Existing\n"
+    "summary: An already published character.\n"
+    "tags:\n  - SFW\n"
+    "thumb: ''\n"
+    "creator_gist: ''\n"
+    "published_at: 2026-10-12T09:00:00Z\n"
+    "---\n\n"
+    "## Character Profile\n\nExisting character.\n"
+)
 
 
 def check(name, condition, detail=""):
@@ -58,9 +73,8 @@ class FakeGitHub:
         self.new_gist_hidden = False
 
     def add_pack(self, gist_id, records=None, owner=None):
-        """Register an existing gist holding the manifest (+ optional records)."""
-        self.files[gist_id] = {MANIFEST: "---\ntype: creator_pack\n---\n"}
-        self.files[gist_id].update(records or {})
+        """Register an existing pack gist (a gist holding record files)."""
+        self.files[gist_id] = dict(records) if records else {RECORD: RECORD_TEXT}
         if owner:
             self.owners[gist_id] = owner
 
@@ -195,10 +209,24 @@ async def run():
         check("no empty pack was created", fake.posts() == [], str(fake.posts()))
         check("the configured id is left alone", saved == [], str(saved))
 
-        print("\na pack that is gone from GitHub is recreated")
+        print("\nno pack yet: nothing is created by a bare lookup")
         fake = FakeGitHub()
-        result, error, saved = await run_case(fake, "e" * 32,
-                                              cp.ensure_creator_gist)
+        result, error, saved = await run_case(fake, "", cp.ensure_creator_gist)
+        check("a lookup without initial files raises",
+              isinstance(error, cp.CreatorPackError)
+              and "publish a record" in str(error), str(error))
+        check("no empty gist was created", fake.posts() == [], str(fake.posts()))
+        check("nothing was saved", saved == [], str(saved))
+
+        print("\na pack that is gone from GitHub is recreated by the first publish")
+        fake = FakeGitHub()
+        result, error, saved = await run_case(
+            fake, "e" * 32,
+            lambda: cp.publish_character(
+                name="After Deletion",
+                profile="The gist was deleted on GitHub.",
+            ),
+        )
         check("no error", error is None, str(error))
         new_id = (result or {}).get("gist_id") or ""
         check("a new pack replaces the deleted one", bool(new_id) and new_id != "e" * 32,
@@ -206,13 +234,21 @@ async def run():
         check("exactly one gist was created", len(fake.posts()) == 1,
               str(fake.posts()))
         check("the new id is saved", saved == [new_id], str(saved))
-        check("the new pack holds the manifest", MANIFEST in fake.files.get(new_id, {}),
+        check("the new pack holds its first record",
+              "Character_After-Deletion.md" in fake.files.get(new_id, {}),
               str(fake.files.get(new_id)))
+        check("the first record went up with the gist",
+              "Character_After-Deletion.md"
+              in ((fake.posts()[0].get("body") or {}).get("files") or {}),
+              str((fake.posts()[0].get("body") or {}).get("files")))
 
         print("\na brand-new pack that GitHub hides straight away is reported once")
         fake = FakeGitHub()
         fake.new_gist_hidden = True
-        result, error, saved = await run_case(fake, "", cp.ensure_creator_gist)
+        result, error, saved = await run_case(
+            fake, "",
+            lambda: cp.create_creator_gist({"Character_Nyx.md": RECORD_TEXT}),
+        )
         created = list(fake.files)
         check("the failure is explained",
               isinstance(error, cp.CreatorPackError) and "auto-flagged" in str(error),
@@ -235,8 +271,13 @@ async def run():
         print("\na pack id left over from the previous account is not published into")
         fake = FakeGitHub()
         fake.add_pack("c" * 32, owner="oldcreator")
-        result, error, saved = await run_case(fake, "c" * 32,
-                                              cp.ensure_creator_gist)
+        result, error, saved = await run_case(
+            fake, "c" * 32,
+            lambda: cp.publish_character(
+                name="Fresh Start",
+                profile="Published from the new account.",
+            ),
+        )
         new_id = (result or {}).get("gist_id") or ""
         check("no error", error is None, str(error))
         check("this account gets its own pack",
@@ -245,6 +286,9 @@ async def run():
               not any(call["method"] == "PATCH" for call in fake.calls),
               str(fake.calls))
         check("the new id replaces the stale one", saved == [new_id], str(saved))
+        check("the other account's pack is untouched",
+              sorted(fake.files["c" * 32]) == [RECORD],
+              str(sorted(fake.files["c" * 32])))
 
         print("\nan unknown token login does not block a readable pack")
         fake = FakeGitHub()
@@ -280,7 +324,8 @@ async def run():
               (result or {}).get("filename") == "Character_Nyx.md"
               and (result or {}).get("reused") is True, str(result))
         check("the pack gained no second copy",
-              sorted(fake.files["f" * 32]) == sorted([MANIFEST, "Character_Nyx.md"]),
+              sorted(fake.files["f" * 32])
+              == sorted(["Character_Nyx.md", "ROLEPLAYCREATORPACKDATA.md"]),
               str(sorted(fake.files["f" * 32])))
         check("the adopted pack id is saved", saved == ["f" * 32], str(saved))
     finally:

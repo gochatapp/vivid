@@ -9,8 +9,9 @@ GITHUB_TOKEN: "your-github-token"
 # Creator pack publishing (Character Generator / Story Creator).
 # Every record a creator publishes goes into ONE public gist: immutable
 # Character_<Slug>.md / Story_<Slug>.md files plus the ROLEPLAYCREATORPACKDATA.md
-# manifest that marks a gist as a creator pack. Leave creator_gist_id empty --
-# the first publish creates the gist and writes the id back here.
+# manifest, the pack's main stats record (rewritten on every publish). Leave
+# creator_gist_id empty -- the first publish creates the gist and writes the id
+# back here.
 github:
   # Falls back to GITHUB_TOKEN above when left empty.
   token: ""

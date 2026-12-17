@@ -1,5 +1,9 @@
 let DATA = { stories: [], characters: [] };
 let mode = "characters";
+// Storage source: "curated" (pack owners in tiers.curated_users), "community"
+// (every other published pack) or "local" (characters saved on this computer).
+let source = "curated";
+let LOCAL = { roles: [], personas: [], stories: [] };
 let activeContrib = "all";
 let activeTags = [];
 const PAGE_SIZE = 20; // 5 rows x 4 cols
@@ -33,6 +37,8 @@ const storeGistId = "4f4cde4c3ff29da02a89a613e039f900";
 // (chatDB/scan_data.py). /browser and this page only ever read it - publishing
 // is the scanner's job, so nothing here writes the gist.
 const storeDbFileName = "scan_data.json";
+// The scanner publishes the index as two disjoint halves in the same gist.
+const storeCommunityDbFileName = "scan_data_community.json";
 
 // Copy text to the clipboard with a mobile-safe fallback. The async Clipboard
 // API needs a secure context (https:// or http://localhost) and, on iOS
@@ -78,8 +84,12 @@ const URL_PARAMS = {
   TAGS: 'tags',
   CONTRIB: 'contrib',
   SEARCH: 'search',
+  SOURCE: 'source',
   STATIC: 'static'
 };
+
+// Valid storage sources (the URL may only name these).
+const SOURCES = ["curated", "community", "local"];
 
 const TYPE_MAP = {
   'story': 'stories',
@@ -97,6 +107,7 @@ function getUrlParams() {
     tags: params.get(URL_PARAMS.TAGS),
     contrib: params.get(URL_PARAMS.CONTRIB),
     search: params.get(URL_PARAMS.SEARCH),
+    source: params.get(URL_PARAMS.SOURCE),
     static: params.get(URL_PARAMS.STATIC) === '1'
   };
 }
@@ -136,6 +147,11 @@ function applyUrlParams(params) {
     searchQuery = params.search;
     searchInput.value = params.search;
   }
+
+  // Apply storage source
+  if (params.source && SOURCES.includes(params.source)) {
+    source = params.source;
+  }
   
   // Static browser flag is handled separately (const)
   // staticBrowser = params.static;
@@ -174,7 +190,12 @@ function buildUrlParams() {
   if (searchQuery) {
     params.set(URL_PARAMS.SEARCH, searchQuery);
   }
-  
+
+  // Storage source - only add if not the default (curated)
+  if (source !== "curated") {
+    params.set(URL_PARAMS.SOURCE, source);
+  }
+
   // Static - preserve if set
   if (staticBrowser) {
     params.set(URL_PARAMS.STATIC, '1');
@@ -248,7 +269,7 @@ function storeRecordName(record, filename) {
   );
 }
 
-function normalizeStoreRecords(kind, value) {
+function normalizeStoreRecords(kind, value, payloadTier) {
   return storeRecords(value)
     .filter(record => record && typeof record === "object")
     .map(record => {
@@ -258,6 +279,8 @@ function normalizeStoreRecords(kind, value) {
         gist_id: gistId,
         id: gistId,
         filename,
+        // Storage tier of the record's pack: curated or community.
+        tier: String(record.tier || payloadTier || "curated").trim().toLowerCase(),
         owner: String(record.owner || ""),
         tags: parseTagsField(record.tags),
         quality: record.quality,
@@ -283,13 +306,25 @@ function normalizeStoreRecords(kind, value) {
     });
 }
 
-function normalizeStoreData(payload) {
+function normalizeStoreData(payload, payloadTier) {
   const data = payload && typeof payload === "object" ? payload : {};
   return {
-    stories: normalizeStoreRecords("stories", data.stories),
-    characters: normalizeStoreRecords("characters", data.characters),
+    stories: normalizeStoreRecords("stories", data.stories, payloadTier),
+    characters: normalizeStoreRecords("characters", data.characters, payloadTier),
     tag_rank: data.tag_rank && typeof data.tag_rank === "object" ? data.tag_rank : {}
   };
+}
+
+// Merge store halves (curated + community) into one DATA object. Records keep
+// their own `tier` so the source switcher can show one at a time.
+function mergeStoreData(parts) {
+  const merged = { stories: [], characters: [], tag_rank: {} };
+  parts.forEach(part => {
+    merged.stories.push(...(part.stories || []));
+    merged.characters.push(...(part.characters || []));
+    Object.assign(merged.tag_rank, part.tag_rank || {});
+  });
+  return merged;
 }
 
 async function parseStoreResponse(res, label) {
@@ -318,6 +353,134 @@ const DEFAULT_SORT = (sortSel && sortSel.options.length) ? sortSel.options[0].va
 let sortOrder = DEFAULT_SORT;
 const menuBtn = document.getElementById("menuBtn");
 const scrim = document.getElementById("scrim");
+const srcCuratedButton = document.getElementById("srcCurated");
+const srcCommunityButton = document.getElementById("srcCommunity");
+const srcLocalButton = document.getElementById("srcLocal");
+
+// Local characters come from /api/character_gen/local: only the Name!local
+// roles, personas and stories (installed copies of published records are not
+// local). They are fetched once and refreshed after a delete.
+async function loadLocalData() {
+  try {
+    const res = await fetch("/api/character_gen/local", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const json = await res.json();
+    LOCAL = {
+      roles: Array.isArray(json.roles) ? json.roles : [],
+      personas: Array.isArray(json.personas) ? json.personas : [],
+      stories: Array.isArray(json.stories) ? json.stories : []
+    };
+  } catch (e) {
+    LOCAL = { roles: [], personas: [], stories: [], error: String(e && e.message || e) };
+  }
+}
+
+// One local role/persona as a card record (mirrors the store record shape).
+// Every entry is a Name!local file, so it is simply local.
+function localCharacterItem(kind, entry) {
+  return {
+    gist_id: "",
+    id: "",
+    filename: entry.file || "",
+    tier: "local",
+    owner: "Local",
+    tags: [kind],
+    image_url: "",
+    description: kind === "persona" ? "Local persona" : "Local role",
+    charactername: entry.name || entry.stem,
+    localKind: kind,
+    localStem: entry.stem,
+    quality: undefined
+  };
+}
+
+function localCharacterItems() {
+  return [
+    ...(LOCAL.roles || []).map(entry => localCharacterItem("role", entry)),
+    ...(LOCAL.personas || []).map(entry => localCharacterItem("persona", entry))
+  ];
+}
+
+function localStoryItems() {
+  return (LOCAL.stories || []).map(entry => ({
+    gist_id: "",
+    id: "",
+    filename: "",
+    tier: "local",
+    owner: "Local",
+    tags: ["story"],
+    image_url: "",
+    description: "Local story folder",
+    storyname: entry.name || entry.stem,
+    localStem: entry.stem,
+    quality: undefined
+  }));
+}
+
+// Records shown for one mode in the active source.
+function itemsForMode(kind, src) {
+  if (src === "local") return kind === "stories" ? localStoryItems() : localCharacterItems();
+  const list = kind === "stories" ? DATA.stories : DATA.characters;
+  return (list || []).filter(r => String(r.tier || "curated").toLowerCase() === src);
+}
+
+function syncSourceUI() {
+  [["curated", srcCuratedButton], ["community", srcCommunityButton], ["local", srcLocalButton]]
+    .forEach(([name, button]) => {
+      if (!button) return;
+      button.classList.toggle("active", source === name);
+      button.setAttribute("aria-pressed", String(source === name));
+    });
+}
+
+async function setSource(next) {
+  if (!SOURCES.includes(next) || next === source) return;
+  if (next === "local" && staticBrowser) return;
+  source = next;
+  activeContrib = "all";
+  activeTags = [];
+  currentPage = 1;
+  if (source === "local") await loadLocalData();
+  selectNewestSort();
+  syncSourceUI();
+  syncSortOptions();
+  renderContribs();
+  renderTagUI();
+  render();
+  updateUrl(false);
+}
+
+if (srcCuratedButton) srcCuratedButton.onclick = () => setSource("curated");
+if (srcCommunityButton) srcCommunityButton.onclick = () => setSource("community");
+if (srcLocalButton) srcLocalButton.onclick = () => setSource("local");
+
+// Local card actions: move the character's files into the local-deletes backup
+// folder. Editing happens in the Character Generator's Edit a Character
+// dropdown, not here.
+async function deleteLocalCharacter(kind, stem, label) {
+  const message = `Delete local ${kind} "${label}"?\n\n` +
+    "Its files are moved to chats/backups/local_deletes/ — nothing is destroyed.";
+  if (!window.confirm(message)) return false;
+  try {
+    const res = await fetch("/api/local_delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind, stem })
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert("Delete failed: " + (data.error || ("HTTP " + res.status)));
+      return false;
+    }
+    await loadLocalData();
+    renderContribs();
+    render();
+    return true;
+  } catch (e) {
+    alert("Delete error: " + e);
+    return false;
+  }
+}
 
 function selectNewestSort() {
   sortOrder = "newest";
@@ -349,12 +512,21 @@ async function load() {
       const gistResponse = await fetch(`https://api.github.com/gists/${storeGistId}`, { cache: "no-store" });
       if (!gistResponse.ok) throw new Error("HTTP " + gistResponse.status + " loading the store record");
       const gist = await gistResponse.json();
-      const dbFileName = gist.files?.[storeDbFileName]?.raw_url ? storeDbFileName : null;
-      if (!dbFileName) throw new Error("The store record does not contain " + storeDbFileName);
-      const databaseUrl = gist.files[dbFileName].raw_url;
-      const storeResponse = await fetch(databaseUrl, { cache: "no-store" });
-      if (!storeResponse.ok) throw new Error("HTTP " + storeResponse.status + " loading " + dbFileName);
-      DATA = normalizeStoreData(await parseStoreResponse(storeResponse, dbFileName));
+      const files = gist.files || {};
+      // Both index halves live in the store gist: curated + community.
+      const halves = [
+        [storeDbFileName, "curated"],
+        [storeCommunityDbFileName, "community"]
+      ];
+      const parts = [];
+      for (const [name, tier] of halves) {
+        if (!files[name] || !files[name].raw_url) continue;
+        const storeResponse = await fetch(files[name].raw_url, { cache: "no-store" });
+        if (!storeResponse.ok) throw new Error("HTTP " + storeResponse.status + " loading " + name);
+        parts.push(normalizeStoreData(await parseStoreResponse(storeResponse, name), tier));
+      }
+      if (!parts.length) throw new Error("The store record does not contain " + storeDbFileName);
+      DATA = mergeStoreData(parts);
     } else {
       const res = await fetch("/api/store", { cache: "no-store" });
       if (!res.ok) throw new Error("HTTP " + res.status + " loading /api/store");
@@ -368,6 +540,14 @@ async function load() {
     return;
   }
   if (!staticBrowser) await refreshInstalled();
+  if (staticBrowser && srcLocalButton) {
+    // No backend on a static host: local characters cannot be listed.
+    srcLocalButton.disabled = true;
+    srcLocalButton.title = "Local characters need the local app";
+    if (source === "local") source = "curated";
+  }
+  if (source === "local" && !staticBrowser) await loadLocalData();
+  syncSourceUI();
   syncSortOptions();
   renderContribs();
   renderTagUI();
@@ -377,6 +557,7 @@ async function load() {
   window.onpopstate = () => {
     const params = getUrlParams();
     applyUrlParams(params);
+    syncSourceUI();
     syncSortOptions();
     renderContribs();
     renderTagUI();
@@ -411,7 +592,7 @@ function syncSortOptions() {
   if (!sortSel) return;
   const opt = [...sortSel.options].find(o => o.value === "installed");
   if (!opt) return;
-  const isCharacters = mode === "characters" && !staticBrowser;
+  const isCharacters = mode === "characters" && !staticBrowser && source !== "local";
   if (!isCharacters && sortOrder === "installed") {
     sortOrder = DEFAULT_SORT;
     sortSel.value = DEFAULT_SORT;
@@ -514,13 +695,44 @@ function parseTagsField(t) {
 const RATING_TAGS = new Set(["sfw", "nsfw", "mature", "18+"]);
 const NSFW_RATING_TAGS = new Set(["nsfw", "mature", "18+"]);
 
+// Lead Character tags (section 2 of tag_allowed.txt). The Male/Female menu
+// entries read these, lowercased for comparison against trimmed tags.
+const MALE_LEAD_TAGS = new Set(["male lead"]);
+const FEMALE_LEAD_TAGS = new Set(["female lead"]);
+
+// Sort menu entries that also filter the list. They all rank by stars and
+// then date, so render() can tell them apart from the plain orderings when the
+// filter leaves nothing to show.
+const FILTER_SORT_ORDERS = new Set([
+  "sfw-stars-date",
+  "nsfw-stars-date",
+  "male-stars-date",
+  "female-stars-date",
+  "sfw-female-stars-date",
+  "nsfw-female-stars-date"
+]);
+
+function hasAnyTag(r, tags) {
+  return parseTagsField(r.tags)
+    .some(t => tags.has(String(t).trim().toLowerCase()));
+}
+
 // isNsfwTagged reports whether the entry carries an adult rating tag. A card
 // tagged both SFW and NSFW counts as NSFW so explicit content can never land in
 // the SFW view, and an untagged card counts as SFW so no card disappears from
 // both views.
 function isNsfwTagged(r) {
-  return parseTagsField(r.tags)
-    .some(t => NSFW_RATING_TAGS.has(String(t).trim().toLowerCase()));
+  return hasAnyTag(r, NSFW_RATING_TAGS);
+}
+
+// Lead character gender comes from the "Male Lead" / "Female Lead" tags the
+// Character Generator writes (tag_allowed.txt section 2).
+function isMaleLeadTagged(r) {
+  return hasAnyTag(r, MALE_LEAD_TAGS);
+}
+
+function isFemaleLeadTagged(r) {
+  return hasAnyTag(r, FEMALE_LEAD_TAGS);
 }
 
 // Static mode has no backend, so the useful action is copying the install
@@ -626,7 +838,7 @@ function loadOccupation(rawUrl) {
   return request;
 }
 
-function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url, filename, occupation, raw_url }) {
+function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url, filename, occupation, raw_url, localKind, localStem }) {
   const el = tpl.content.cloneNode(true);
   const imgEl = el.querySelector("img");
   const link = el.querySelector(".thumbLink");
@@ -756,13 +968,46 @@ function card({ kind, id, title, subtitle, img, desc, tags, quality, sfw, url, f
     tagBox.appendChild(b);
   });
   // Open the published gist directly: this app has no /detail page, so the
-  // store URL is both the detail view and the install source.
-  link.href = url || (staticBrowser ? "#" : "/browser");
-  link.target = "_blank";
+  // store URL is both the detail view and the install source. A local card has
+  // no gist behind it, so its thumbnail is not a link: editing happens in the
+  // Character Generator's Edit a Character dropdown, not in the Browser.
+  if (localKind) {
+    link.removeAttribute("href");
+    link.removeAttribute("target");
+  } else {
+    link.href = url || (staticBrowser ? "#" : "/browser");
+    link.target = "_blank";
+  }
 
   // A character is published once but can be installed as either target.
   const installTargets = kind === "characters" ? ["role", "persona"] : [];
-  if (installTargets.length && !staticBrowser) {
+  if (localKind && !staticBrowser) {
+    // Local cards have no install targets: they already live on this computer.
+    // Delete (move the files to chats/backups/local_deletes/) is the only
+    // action; there is no edit UI here.
+    [".installBtnRole", ".installBtnPersona", ".uninstallBtnRole", ".uninstallBtnPersona"]
+      .forEach(sel => {
+        const b = el.querySelector(sel);
+        if (b) b.hidden = true;
+      });
+    const status = el.querySelector(".installStatus");
+    if (status) status.hidden = true;
+    const actions = el.querySelector(".card-actions");
+    if (actions) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "uninstallBtn";
+      delBtn.textContent = "Delete";
+      delBtn.title = "Move this character's files to chats/backups/local_deletes/";
+      delBtn.onclick = async (e) => {
+        e.preventDefault();
+        delBtn.disabled = true;
+        const ok = await deleteLocalCharacter(localKind, localStem, title);
+        if (!ok) delBtn.disabled = false;
+      };
+      actions.append(delBtn);
+    }
+  } else if (installTargets.length && !staticBrowser) {
     const installId = String(id || "");
     // The record names this card's character inside its creator pack; the
     // server installs that record, so siblings of the same gist stay untouched.
@@ -871,18 +1116,24 @@ function itemDate(r) {
   ) || 0;
 }
 
-// The SFW/NSFW menu entries read the content rating tags (see isNsfwTagged).
-// The thumbnail check (image_sfw) is unrelated to this filter; it only decides
-// whether a card's image is blurred.
+// The SFW/NSFW/Male/Female menu entries read the content rating and lead
+// character tags (see isNsfwTagged / isMaleLeadTagged / isFemaleLeadTagged).
+// Male and Female include both ratings; the SFW/NSFW Female entries also
+// filter by the content rating tag. The thumbnail check (image_sfw) is
+// unrelated to this filter; it only decides whether a card's image is blurred.
 function filteredItems() {
   const byOwner = (r) => activeContrib === "all" || (r.owner || "Unknown") === activeContrib;
   const byInstalled = (r) => sortOrder !== "installed"
     || isInstalledAs("role", r.gist_id || r.id, recordInstallName(r.filename))
     || (mode === "characters"
         && isInstalledAs("persona", r.gist_id || r.id, recordInstallName(r.filename)));
-  const byRating = (r) => {
+  const bySortFilter = (r) => {
     if (sortOrder === "sfw-stars-date") return !isNsfwTagged(r);
     if (sortOrder === "nsfw-stars-date") return isNsfwTagged(r);
+    if (sortOrder === "male-stars-date") return isMaleLeadTagged(r);
+    if (sortOrder === "female-stars-date") return isFemaleLeadTagged(r);
+    if (sortOrder === "sfw-female-stars-date") return isFemaleLeadTagged(r) && !isNsfwTagged(r);
+    if (sortOrder === "nsfw-female-stars-date") return isFemaleLeadTagged(r) && isNsfwTagged(r);
     return true;
   };
   const byTags = (r) => { const ts = parseTagsField(r.tags); return activeTags.every(t => ts.includes(t)); };
@@ -894,8 +1145,8 @@ function filteredItems() {
       parseTagsField(r.tags).join(" "), r.owner || ""].join(" ").toLowerCase();
     return q.split(/\s+/).every(w => hay.includes(w));
   };
-  let list = mode === "stories" ? DATA.stories : DATA.characters;
-  list = list.filter(r => byOwner(r) && byInstalled(r) && byRating(r) && byTags(r) && bySearch(r));
+  let list = itemsForMode(mode, source);
+  list = list.filter(r => byOwner(r) && byInstalled(r) && bySortFilter(r) && byTags(r) && bySearch(r));
   // Characters carry charactername, so the name-based tie-break has to read it
   // too or every character card would sort as an empty name.
   const nameOf = (r) => r.charactername || r.storyname || r.name || r.id || "";
@@ -906,8 +1157,9 @@ function filteredItems() {
   if (sortOrder === "stars-oldest") list.sort((a, b) => byStars(a, b) || byOldestFirst(a, b) || byName(a, b));
   else if (sortOrder === "newest") list.sort((a, b) => byNewestFirst(a, b) || byName(a, b));
   else if (sortOrder === "oldest") list.sort((a, b) => byOldestFirst(a, b) || byName(a, b));
-  // SFW/Stars/Date, NSFW/Stars/Date, Stars/Newest and Installed only all rank the
-  // best rated entries first and break ties with the most recently published.
+  // The filtering sort options (SFW/NSFW/Male/Female), Stars/Newest and
+  // Installed only all rank the best rated entries first and break ties with
+  // the most recently published.
   else list.sort((a, b) => byStars(a, b) || byNewestFirst(a, b) || byName(a, b));
   return list;
 }
@@ -923,10 +1175,11 @@ function storeSfw(r) {
 
 function itemToCardArgs(kind, r) {
   const sfw = storeSfw(r);
+  const local = { localKind: r.localKind || "", localStem: r.localStem || "" };
   if (kind === "characters") {
-    return { kind, id: String(r.gist_id || r.id || ""), filename: r.filename, title: r.charactername || r.name || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw, occupation: r.occupation, raw_url: r.raw_url, url: r.gist_url };
+    return { kind, id: String(r.gist_id || r.id || ""), filename: r.filename, title: r.charactername || r.name || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, quality: r.quality, sfw, occupation: r.occupation, raw_url: r.raw_url, url: r.gist_url, ...local };
   } else {
-    return { kind, id: r.id, filename: r.filename, title: r.storyname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, sfw, url: r.gist_url };
+    return { kind, id: r.id, filename: r.filename, title: r.storyname || r.id, subtitle: r.title, img: r.image_url, desc: r.description, tags: r.tags, sfw, url: r.gist_url, ...local };
   }
 }
 
@@ -986,7 +1239,9 @@ function render() {
   });
   if (!grid.children.length) {
     if (sortOrder === "installed") grid.innerHTML = "<p>No installed characters match the current filters.</p>";
-    else if (sortOrder === "sfw-stars-date" || sortOrder === "nsfw-stars-date") {
+    else if (source === "local" && LOCAL.error) grid.innerHTML = "<p>Could not list local characters: " + LOCAL.error + "</p>";
+    else if (source === "local") grid.innerHTML = "<p>No local characters. Save one from the Character Generator.</p>";
+    else if (FILTER_SORT_ORDERS.has(sortOrder)) {
       grid.innerHTML = "<p>No results. Pick another sort option to include every card.</p>";
     } else grid.innerHTML = "<p>No results.</p>";
   }
@@ -997,14 +1252,17 @@ function render() {
 
 function renderContribs() {
   contribList.innerHTML = "";
+  const stories = itemsForMode("stories", source);
+  const characters = itemsForMode("characters", source);
   const counts = {};
-  [...(DATA.stories || []), ...(DATA.characters || [])].forEach(r => {
+  const bump = (list, field) => list.forEach(r => {
     const o = r.owner || "Unknown";
     counts[o] = counts[o] || { stories: 0, characters: 0 };
-    if ((DATA.stories || []).includes(r)) counts[o].stories++;
-    else counts[o].characters++;
+    counts[o][field]++;
   });
-  const mkRow = (owner, stories, characters) => {
+  bump(stories, "stories");
+  bump(characters, "characters");
+  const mkRow = (owner, storyCount, characterCount) => {
     const wrap = document.createElement("div");
     wrap.className = "contrib" + (activeContrib === owner ? " active" : "");
     const nameBtn = document.createElement("button");
@@ -1016,17 +1274,17 @@ function renderContribs() {
     sub.className = "contribLinks";
     const sBtn = document.createElement("button");
     sBtn.className = "linklike";
-    sBtn.textContent = `Stories (${owner === "all" ? (DATA.stories || []).length : stories})`;
+    sBtn.textContent = `Stories (${owner === "all" ? stories.length : storyCount})`;
     sBtn.onclick = () => { activeContrib = owner; setMode("stories"); };
     const cBtn = document.createElement("button");
     cBtn.className = "linklike";
-    cBtn.textContent = `Characters (${owner === "all" ? (DATA.characters || []).length : characters})`;
+    cBtn.textContent = `Characters (${owner === "all" ? characters.length : characterCount})`;
     cBtn.onclick = () => { activeContrib = owner; setMode("characters"); };
     sub.append(sBtn, document.createTextNode(" · "), cBtn);
     wrap.appendChild(sub);
     contribList.appendChild(wrap);
   };
-  mkRow("all");
+  mkRow("all", stories.length, characters.length);
   Object.keys(counts).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
     .forEach(o => mkRow(o, counts[o].stories, counts[o].characters));
 }
@@ -1047,7 +1305,7 @@ function setMode(m) {
 
 function allTags() {
   const set = new Map();
-  [...(DATA.stories || []), ...(DATA.characters || [])].forEach(r => {
+  [...itemsForMode("stories", source), ...itemsForMode("characters", source)].forEach(r => {
     parseTagsField(r.tags).forEach(t => set.set(t, (set.get(t) || 0) + 1));
   });
   return [...set.entries()].sort((a, b) => (b[1] - a[1]) || a[0].toLowerCase().localeCompare(b[0].toLowerCase()));

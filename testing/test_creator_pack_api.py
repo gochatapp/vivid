@@ -210,8 +210,28 @@ async def run():
                       ], str(result.get("files")))
 
                 files = fake.files.get(gist_id) or {}
-                check("manifest written", "ROLEPLAYCREATORPACKDATA.md" in files,
-                      str(sorted(files)))
+                check("the manifest stats record is written",
+                      "ROLEPLAYCREATORPACKDATA.md" in files, str(sorted(files)))
+                manifest_data, manifest_body = cp.parse_frontmatter(
+                    files.get("ROLEPLAYCREATORPACKDATA.md", ""))
+                check("manifest stats count the story and its cast",
+                      manifest_data.get("records") == 3
+                      and manifest_data.get("characters") == 2
+                      and manifest_data.get("stories") == 1,
+                      str(manifest_data))
+                check("manifest lists the story and cast",
+                      "- `Story_The-Last-Signal.md`" in manifest_body
+                      and "- `Character_Nyx.md`" in manifest_body
+                      and "- `Character_Hale.md`" in manifest_body,
+                      manifest_body)
+                posted = next((call["body"] for call in fake.calls
+                               if call["method"] == "POST"), {}) or {}
+                check("the first POST already carries the story record",
+                      "Story_The-Last-Signal.md" in (posted.get("files") or {}),
+                      str(sorted((posted.get("files") or {}))))
+                check("the first POST already carries the manifest",
+                      "ROLEPLAYCREATORPACKDATA.md" in (posted.get("files") or {}),
+                      str(sorted((posted.get("files") or {}))))
                 story_text = files.get("Story_The-Last-Signal.md", "")
                 check("premise section", "## Story Premise" in story_text, story_text)
                 check("scene section", "## Scene 1: Derelict Bridge" in story_text,
@@ -441,6 +461,121 @@ async def run():
                 check("non-URL source_url -> 400", resp.status == 400,
                       f"got {resp.status}")
 
+
+                print("\nPOST /api/creator_pack/character (replace in place)")
+                uploads.clear()
+                resp = await client.post("/api/creator_pack/character", json={
+                    "name": "Ada Lovelace",
+                    "summary": "A mathematician with a brand new plan.",
+                    "tags": "historical, genius",
+                    "description": "Ada counts the loops and writes them down.",
+                    "image_prompt": "victorian, brass gears",
+                    "opening_scene": "She closes the notebook.",
+                    "snapshot": "a Victorian mathematician who loves loops",
+                    "image_base64": "data:image/png;base64,AAAA",
+                    "replace": True,
+                    "filename": "Character_Ada-Lovelace.md",
+                })
+                data = await resp.json()
+                check("replace succeeds",
+                      resp.status == 200 and data.get("ok") is True,
+                      f"got {resp.status} ({data})")
+                check("replace reports replaced",
+                      data.get("replaced") is True, str(data.get("replaced")))
+                check("replace keeps the same filename",
+                      data.get("filename") == "Character_Ada-Lovelace.md",
+                      str(data.get("filename")))
+                replaced_text = fake.files[gist_id].get("Character_Ada-Lovelace.md", "")
+                check("profile replaced in place",
+                      "Ada counts the loops and writes them down." in replaced_text
+                      and "Ada counts the loops before anyone else." not in replaced_text,
+                      replaced_text)
+                check("snapshot stored as a body section",
+                      "## Generator Snapshot" in replaced_text
+                      and "a Victorian mathematician who loves loops" in replaced_text,
+                      replaced_text)
+                check("updated_at written on replace",
+                      "updated_at:" in replaced_text, replaced_text)
+                check("no _2 copy was created on replace",
+                      not any(name.startswith("Character_Ada-Lovelace_")
+                              for name in fake.files[gist_id]),
+                      str(sorted(fake.files[gist_id])))
+                check("replaced portrait uploaded again", len(uploads) == 1,
+                      str(uploads))
+
+                resp = await client.post("/api/creator_pack/character", json={
+                    "name": "Ada Lovelace",
+                    "description": "x",
+                    "replace": True,
+                    "filename": "Character_Ghost.md",
+                })
+                data = await resp.json()
+                check("replacing a missing record -> 400", resp.status == 400,
+                      f"got {resp.status} ({data})")
+                check("missing-record error names the pack",
+                      "no longer in your creator pack" in str(data.get("error")),
+                      str(data))
+
+                resp = await client.post("/api/creator_pack/character", json={
+                    "name": "Ada Lovelace",
+                    "description": "x",
+                    "replace": True,
+                })
+                check("replace without a filename -> 400", resp.status == 400,
+                      f"got {resp.status}")
+
+                print("\nGET /api/character_gen/online (own pack records)")
+                resp = await client.get("/api/character_gen/online")
+                data = await resp.json()
+                check("own pack listed 200",
+                      resp.status == 200 and data.get("ok") is True,
+                      f"got {resp.status} ({data})")
+                record_names = [r.get("filename") for r in data.get("records") or []]
+                check("character records listed",
+                      "Character_Ada-Lovelace.md" in record_names,
+                      str(record_names))
+                check("story records are not in the character list",
+                      "Story_The-Last-Signal.md" not in record_names,
+                      str(record_names))
+                check("record carries name and summary",
+                      any(r.get("name") == "Ada Lovelace"
+                          and "plan" in r.get("summary", "")
+                          for r in data["records"]), str(data)[:300])
+
+                print("\nGET /api/character_gen/online/load")
+                resp = await client.get(
+                    "/api/character_gen/online/load?filename=Character_Ada-Lovelace.md"
+                )
+                data = await resp.json()
+                check("record loads 200",
+                      resp.status == 200 and data.get("ok") is True,
+                      f"got {resp.status} ({data})")
+                check("profile returned",
+                      "Ada counts the loops" in str(data.get("description")),
+                      str(data.get("description"))[:120])
+                check("original description from the snapshot",
+                      data.get("original_description")
+                      == "a Victorian mathematician who loves loops",
+                      str(data.get("original_description")))
+                check("image prompt and opening scene returned",
+                      bool(data.get("image_prompt")) and bool(data.get("opening_scene")),
+                      str(data)[:200])
+                check("portrait returned as a data URL",
+                      str(data.get("image_data_url", "")).startswith("data:image/"),
+                      str(data.get("image_data_url"))[:60])
+                check("source_url returned empty when absent",
+                      data.get("source_url") == "", str(data.get("source_url")))
+
+                resp = await client.get(
+                    "/api/character_gen/online/load?filename=Story_The-Last-Signal.md"
+                )
+                check("story filename rejected -> 400", resp.status == 400,
+                      f"got {resp.status}")
+                resp = await client.get(
+                    "/api/character_gen/online/load?filename=Character_Nobody.md"
+                )
+                check("missing record -> 404", resp.status == 404,
+                      f"got {resp.status}")
 
                 print("\nRemoved indexer endpoints")
                 resp = await client.get("/api/creator_pack/db")

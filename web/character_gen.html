@@ -136,6 +136,19 @@
         </div>
       </details>
 
+      <!-- Edit a Character: one dropdown listing the local Name!local roles and
+           personas plus the user's published records. Picking one loads it for
+           editing; "— New character —" clears the target. -->
+      <div id="editCharacterBar" class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-4 shadow-xl space-y-2">
+        <label for="editCharacterSelect" class="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center gap-2 select-none">
+          <i class="fa-solid fa-folder-open" aria-hidden="true"></i> Edit a Character
+        </label>
+        <select id="editCharacterSelect" aria-label="Edit a local character or one of your published records" class="w-full rounded-xl px-3 py-2 text-xs">
+          <option value="">— New character —</option>
+        </select>
+        <p id="editTargetStatus" class="text-[11px] text-slate-500" role="status" aria-live="polite">New character — nothing selected.</p>
+      </div>
+
       <details open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
         <summary class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2 cursor-pointer select-none">
           <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> 2. Character Description <span class="font-normal normal-case tracking-normal text-slate-500">(optional)</span>
@@ -163,7 +176,7 @@
         </div>
       </details>
 
-      <details open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-5">
+      <details id="characterDetailsSection" open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-5">
         <summary class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2 cursor-pointer select-none">
           <i class="fa-solid fa-id-card" aria-hidden="true"></i> 3. Character Details
           <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
@@ -266,23 +279,35 @@
               </div>
               <div>
                 <label for="hometown" class="field-label">Origin / Hometown</label>
-                <div class="ai-input-row">
-                  <input id="hometown" type="text" placeholder="Scottish Highlands, Tokyo, Sector 7..." class="w-full rounded-xl px-3 py-2 text-sm" />
-                  <button type="button" class="ai-field-button" title="AI fill placeholder" aria-label="Generate origin or hometown with AI">✨</button>
-                </div>
+                <input id="hometown" type="text" placeholder="Scottish Highlands, Tokyo, Sector 7..." class="w-full rounded-xl px-3 py-2 text-sm" />
               </div>
             </div>
           </section>
 
           <section class="space-y-4" aria-labelledby="livingHeading">
-            <h2 id="livingHeading" class="subsection-title">Role &amp; Living Situation</h2>
+            <h2 id="livingHeading" class="subsection-title">Role, Relationship &amp; Living Situation</h2>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label for="occupation" class="field-label">Occupation / What they do</label>
-                <div class="ai-input-row">
-                  <input id="occupation" type="text" placeholder="Highland scout, barista, cybernetic bounty hunter..." class="w-full rounded-xl px-3 py-2 text-sm" />
-                  <button type="button" class="ai-field-button" title="AI fill placeholder" aria-label="Generate occupation with AI">✨</button>
-                </div>
+                <input id="occupation" type="text" placeholder="Highland scout, barista, cybernetic bounty hunter..." class="w-full rounded-xl px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label for="relationshipToUser" class="field-label">Relationship to User</label>
+                <select id="relationshipToUser" class="w-full rounded-xl px-3 py-2 text-sm">
+                  <option value="">Choose one...</option>
+                  <option>Roommate</option>
+                  <option>Classmate</option>
+                  <option>Friend</option>
+                  <option>Coworker</option>
+                  <option>Manager / Boss</option>
+                  <option>Close Friend</option>
+                  <option>Partner / Spouse</option>
+                  <option>Family</option>
+                  <option>Online / Gaming Friend</option>
+                  <option>Neighbor</option>
+                  <option>Met in Person / Out &amp; About</option>
+                  <option>Other</option>
+                </select>
               </div>
               <div class="sm:col-span-2">
                 <label for="livingSituation" class="field-label">Living Situation</label>
@@ -530,6 +555,13 @@
           </div>
           <label for="characterOutput" class="field-label">Character Description</label>
           <textarea id="characterOutput" rows="6" placeholder="e.g. Hiding an unpaid debt to a local clan..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed"></textarea>
+          <div class="space-y-1.5">
+            <p class="text-[11px] leading-relaxed text-slate-500">The labelled lines above (“Occupation: …”, “Relationship to User: …”) can be read back into Section 3, so a loaded or edited description can refill the form. Lines the form does not recognise are left alone.</p>
+            <button id="fillDetailsFromDescriptionBtn" type="button" class="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium text-sm transition flex items-center justify-center gap-2" title="Read the labelled lines in this description and fill the matching Section 3 fields">
+              <i class="fa-solid fa-arrow-up" aria-hidden="true"></i> Fill Character Details from Description
+            </button>
+            <p id="fillDetailsStatus" class="text-[11px] leading-relaxed text-slate-500" role="status" aria-live="polite"></p>
+          </div>
         </div>
       </details>
 
@@ -654,7 +686,7 @@
               <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> Publish Online &amp; Local
             </button>
           </div>
-          <p class="text-xs leading-relaxed text-slate-500">Local saves require an uploaded image. Online publishing uploads it to ImgBB before adding the record to your creator Gist.</p>
+          <p class="text-xs leading-relaxed text-slate-500">Local saves require an uploaded image and are stored on this computer as <code class="text-slate-400">Name!local</code>. Online publishing uploads it to ImgBB before adding the record to your creator Gist; re-editing a loaded record replaces it in place, and re-saving a loaded local character overwrites the same file.</p>
           <p id="publishStatus" class="text-xs leading-relaxed text-slate-400" role="status" aria-live="polite"></p>
         </div>
       </details>
@@ -799,6 +831,7 @@
       setImageStatus("", false);
       document.getElementById("imagePromptCopyStatus").textContent = "";
       publishStatus.textContent = "";
+      resetEditTarget();
       syncCharacterName();
       description.focus();
     }
@@ -1460,6 +1493,7 @@
         hairStyle: document.getElementById("hairStyle").value,
         hometown: document.getElementById("hometown").value,
         occupation: document.getElementById("occupation").value,
+        relationshipToUser: document.getElementById("relationshipToUser").value,
         livingSituation: document.getElementById("livingSituation").value,
         livingSituationDetails: document.getElementById("livingSituationDetails").value,
         householdDynamic: document.getElementById("householdDynamic").value,
@@ -1737,6 +1771,7 @@
         ["Hair Style", fields.hairStyle],
         ["Origin / Hometown", fields.hometown],
         ["Occupation", fields.occupation],
+        ["Relationship to User", fields.relationshipToUser],
         ["Living Situation", fields.livingSituation],
         ["Living Situation Details", fields.livingSituationDetails],
         ["Household Dynamic", fields.householdDynamic],
@@ -1768,6 +1803,175 @@
         })
         .filter(Boolean)
         .join("\n");
+    }
+
+    // Reverse of buildCharacterDescription(): every "Label: value" line it
+    // writes maps back to the Section 3 field(s) the value came from. Keep this
+    // map in step with the `entries` list above when a label is added or renamed.
+    const CHARACTER_DESCRIPTION_FIELD_MAP = {
+      "Name": { kind: "name" },
+      "Nickname": { kind: "text", field: "nickname" },
+      "Gender / Sex": { kind: "choices", field: "gender", otherField: "otherGender" },
+      "Species / Nationality / Ethnicity": { kind: "text", field: "species" },
+      "Age": { kind: "integer", field: "age" },
+      "Era": { kind: "text", field: "era" },
+      "Build / Body Type": { kind: "choices", field: "build" },
+      "Height": { kind: "height" },
+      "Eye Color": { kind: "select", field: "eyeColor", otherField: "otherEyeColor" },
+      "Hair Color": { kind: "text", field: "hairColor" },
+      "Hair Style": { kind: "text", field: "hairStyle" },
+      "Origin / Hometown": { kind: "text", field: "hometown" },
+      "Occupation": { kind: "text", field: "occupation" },
+      "Relationship to User": { kind: "select", field: "relationshipToUser" },
+      "Living Situation": { kind: "select", field: "livingSituation" },
+      "Living Situation Details": { kind: "text", field: "livingSituationDetails" },
+      "Household Dynamic": { kind: "text", field: "householdDynamic" },
+      "Pacing & Length": { kind: "select", field: "pacing" },
+      "Vocabulary Level": { kind: "select", field: "vocabulary" },
+      "Forbidden Speech / Behaviors": { kind: "text", field: "forbiddenSpeech" },
+      "Secret / Hidden Motive": { kind: "text", field: "secret" },
+      "Current Goal": { kind: "text", field: "currentGoal" },
+      "Primary Temperament / Vibe": { kind: "choices", field: "temperament" },
+      "Reaction Under Stress / Pressure": { kind: "choices", field: "stress" },
+      "Flaws & Quirks": { kind: "choices", field: "flaw" },
+      "Initial Exterior": { kind: "select", field: "initialExterior" },
+      "Unlocked Interior": { kind: "select", field: "unlockedInterior" },
+      "Relationship Pace": { kind: "select", field: "relationshipPace" },
+      "Adult Age Rule": { kind: "select", field: "adultAgeMode" },
+      "Content Rating": { kind: "select", field: "contentRating" },
+      "Sexual Openness": { kind: "select", field: "sexualOpenness" },
+      "Consent Standard": { kind: "select", field: "consentStandard" },
+      "Scene Intensity": { kind: "select", field: "sceneIntensity" },
+      "Relationship Intent": { kind: "select", field: "relationshipIntent" },
+      "Power Dynamic": { kind: "select", field: "powerDynamic" },
+      "Preferences / Kinks": { kind: "text", field: "sexualPreferences" },
+      "Hard Limits": { kind: "text", field: "hardLimits" }
+    };
+
+    const CHARACTER_DESCRIPTION_LABEL_LOOKUP = Object.keys(CHARACTER_DESCRIPTION_FIELD_MAP)
+      .reduce((lookup, label) => {
+        lookup[label.toLowerCase()] = CHARACTER_DESCRIPTION_FIELD_MAP[label];
+        return lookup;
+      }, {});
+
+    const CHARACTER_CHOICE_GROUPS = ["gender", "build", "temperament", "stress", "flaw"];
+
+    // Option values the form itself offers, so a parsed value can never be a
+    // choice the checkboxes or selects do not have.
+    function characterDescriptionFieldOptions() {
+      const choices = {};
+      CHARACTER_CHOICE_GROUPS.forEach((group) => {
+        choices[group] = Array.from(document.querySelectorAll('input[name="' + group + '"]'))
+          .map((input) => input.value);
+      });
+      const selects = {};
+      document.querySelectorAll("main select").forEach((select) => {
+        if (!select.id) return;
+        selects[select.id] = Array.from(select.options)
+          .map((option) => option.value)
+          .filter(Boolean);
+      });
+      return { choices: choices, selects: selects };
+    }
+
+    // "Petite, Tall / Slender" -> checkbox values. Joined values never contain a
+    // comma, so the split is exact; text that is not an offered choice comes
+    // back as leftover (used for the free-form "other" field of Gender / Sex).
+    function parseCharacterDescriptionChoices(value, allowed) {
+      const offered = {};
+      (allowed || []).forEach((choice) => {
+        const text = String(choice).trim();
+        if (text) offered[text.toLowerCase()] = text;
+      });
+      const matched = [];
+      const leftover = [];
+      String(value || "").split(",").forEach((part) => {
+        const token = part.trim();
+        if (!token) return;
+        const canonical = offered[token.toLowerCase()];
+        if (!canonical) {
+          leftover.push(token);
+        } else if (!matched.includes(canonical)) {
+          matched.push(canonical);
+        }
+      });
+      return { matched: matched, leftover: leftover.join(", ") };
+    }
+
+    // "Short; 5 ft; 7 in" or "Average; 171 cm" -> height fields; parts that are
+    // not measurements become the height description.
+    function parseCharacterDescriptionHeight(value) {
+      const parsed = {};
+      const descriptionParts = [];
+      String(value || "").split(";").forEach((part) => {
+        const text = part.trim();
+        if (!text) return;
+        const cm = /^(\d+)\s*cm$/i.exec(text);
+        if (cm) {
+          parsed.heightCm = String(parseInt(cm[1], 10));
+          parsed.heightUnit = "metric";
+          return;
+        }
+        const feet = /^(\d+)\s*ft$/i.exec(text);
+        if (feet) {
+          parsed.heightFeet = String(parseInt(feet[1], 10));
+          if (!parsed.heightUnit) parsed.heightUnit = "imperial";
+          return;
+        }
+        const inches = /^(\d+)\s*in$/i.exec(text);
+        if (inches) {
+          parsed.heightInches = String(parseInt(inches[1], 10));
+          if (!parsed.heightUnit) parsed.heightUnit = "imperial";
+          return;
+        }
+        descriptionParts.push(text);
+      });
+      if (descriptionParts.length) parsed.heightDescription = descriptionParts.join("; ");
+      return parsed;
+    }
+
+    // Reads the labelled lines buildCharacterDescription() writes back into
+    // Section 3 fields. Only the fields the text names are returned, so applying
+    // the result leaves every other field alone; prose without labels yields {}.
+    // Labels are matched case-insensitively, the last line for a label wins, and
+    // the first "Name" token is the first name with the rest as the surname.
+    function parseCharacterDescription(text, options) {
+      const settings = options || characterDescriptionFieldOptions();
+      const choices = (settings && settings.choices) || {};
+      const selects = (settings && settings.selects) || {};
+      const fields = {};
+      String(text == null ? "" : text).split(/\r?\n/).forEach((rawLine) => {
+        const line = rawLine.trim();
+        const separator = line.indexOf(":");
+        if (separator < 1) return;
+        const spec = CHARACTER_DESCRIPTION_LABEL_LOOKUP[line.slice(0, separator).trim().toLowerCase()];
+        const value = line.slice(separator + 1).trim();
+        if (!spec || !value) return;
+        if (spec.kind === "text") {
+          fields[spec.field] = value;
+        } else if (spec.kind === "integer") {
+          if (/^\d+$/.test(value)) fields[spec.field] = String(parseInt(value, 10));
+        } else if (spec.kind === "name") {
+          const parts = value.split(/\s+/);
+          fields.firstName = parts[0];
+          if (parts.length > 1) fields.lastName = parts.slice(1).join(" ");
+        } else if (spec.kind === "choices") {
+          const parsed = parseCharacterDescriptionChoices(value, choices[spec.field]);
+          if (parsed.matched.length) fields[spec.field] = parsed.matched;
+          if (spec.otherField && parsed.leftover) fields[spec.otherField] = parsed.leftover;
+        } else if (spec.kind === "height") {
+          Object.assign(fields, parseCharacterDescriptionHeight(value));
+        } else if (spec.kind === "select") {
+          const offered = selects[spec.field] || [];
+          const canonical = offered.find((option) => option.toLowerCase() === value.toLowerCase());
+          if (canonical) {
+            fields[spec.field] = canonical;
+          } else if (spec.otherField) {
+            fields[spec.otherField] = value;
+          }
+        }
+      });
+      return fields;
     }
 
     function parseCharacterResponseObject(responseText, errorMessage) {
@@ -2245,10 +2449,10 @@
         document.getElementById(field).value = String(value);
       });
 
-      ["eyeColor", "livingSituation", "pacing", "vocabulary", "initialExterior",
-        "unlockedInterior", "relationshipPace", "adultAgeMode", "contentRating",
-        "sexualOpenness", "consentStandard", "sceneIntensity", "relationshipIntent",
-        "powerDynamic"].forEach((field) => {
+      ["eyeColor", "relationshipToUser", "livingSituation", "pacing", "vocabulary",
+        "initialExterior", "unlockedInterior", "relationshipPace", "adultAgeMode",
+        "contentRating", "sexualOpenness", "consentStandard", "sceneIntensity",
+        "relationshipIntent", "powerDynamic"].forEach((field) => {
         if (typeof fields[field] === "string" && fields[field]) {
           document.getElementById(field).value = fields[field];
         }
@@ -2263,7 +2467,9 @@
           ? 18
           : 0;
       ageInput.min = String(minimumAge);
-      if (!ageInput.value || Number(ageInput.value) < minimumAge) {
+      // Only an age rule with a real floor raises a blank age; with "All ages"
+      // a description that never mentions an age leaves the field untouched.
+      if (minimumAge > 0 && (!ageInput.value || Number(ageInput.value) < minimumAge)) {
         ageInput.value = String(minimumAge);
       }
 
@@ -2416,6 +2622,44 @@
       });
     });
 
+    const fillDetailsFromDescriptionBtn = document.getElementById("fillDetailsFromDescriptionBtn");
+    const fillDetailsStatus = document.getElementById("fillDetailsStatus");
+
+    function clearHeightInputs(ids) {
+      ids.forEach((id) => {
+        const input = document.getElementById(id);
+        if (input) input.value = "";
+      });
+    }
+
+    // Section 3 is refilled from the "Label: value" lines in Section 4, so a
+    // description that was pasted, loaded for editing, or hand-edited can be
+    // pushed back into the form without an LLM.
+    function fillDetailsFromDescription() {
+      if (generationInProgress) return;
+      const parsed = parseCharacterDescription(characterOutputInput.value);
+      const filledCount = Object.keys(parsed).length;
+      if (!filledCount) {
+        fillDetailsStatus.textContent = characterOutputInput.value.trim()
+          ? "No labelled lines such as “Occupation: …” were found in the description."
+          : "Add or load a Character Description first.";
+        return;
+      }
+      // A parsed height replaces the other unit's numbers, so switching height
+      // units afterwards does not convert leftover values from before.
+      if (parsed.heightUnit === "metric") {
+        clearHeightInputs(["heightFeet", "heightInches"]);
+      } else if (parsed.heightUnit === "imperial") {
+        clearHeightInputs(["heightCm"]);
+      }
+      applyCharacterFields(parsed);
+      fillDetailsStatus.textContent = "Filled " + filledCount
+        + " Section 3 field" + (filledCount === 1 ? "" : "s")
+        + " from the description.";
+    }
+
+    fillDetailsFromDescriptionBtn.addEventListener("click", fillDetailsFromDescription);
+
     const openingSceneInput = document.getElementById("openingScene");
 
     function normalizeOpeningScenePlaceholders() {
@@ -2453,6 +2697,303 @@
       resizeTextarea(openingSceneInput);
       openingSceneInput.focus();
     });
+
+    // --- Three-state character storage: local roles / local personas / online --
+    // One dropdown right under the LLM Configuration section lists every local
+    // character (the Name!local roles and personas) and the user's own
+    // published records. Picking an entry loads it as the edit target;
+    // "— New character —" clears the target again.
+    const editCharacterSelect = document.getElementById("editCharacterSelect");
+    const editTargetStatus = document.getElementById("editTargetStatus");
+    // null = new character; else
+    // { state: "local"|"online", kind: "role"|"persona"|"", stem, filename }
+    let editTarget = null;
+
+    function editOptionValue(target) {
+      if (!target) return "";
+      return target.state === "online"
+        ? "online:" + target.filename
+        : "local:" + target.kind + ":" + target.stem;
+    }
+
+    function setEditTargetStatus() {
+      if (!editTargetStatus) return;
+      if (!editTarget) {
+        editTargetStatus.textContent = "New character — nothing selected.";
+        return;
+      }
+      const what = editTarget.state === "online"
+        ? "online record " + editTarget.filename
+        : "local " + editTarget.kind + " " + editTarget.stem;
+      editTargetStatus.textContent = "Editing " + what +
+        ". Publish Online replaces the record in place; Publish Local overwrites the same stem.";
+    }
+
+    function resetEditTarget() {
+      editTarget = null;
+      if (editCharacterSelect) editCharacterSelect.value = "";
+      setEditTargetStatus();
+    }
+
+    function fillEditCharacterOptions(localData, onlineData) {
+      if (!editCharacterSelect) return;
+      const previous = editCharacterSelect.value;
+      const groups = [
+        {
+          label: "Local Roles",
+          entries: ((localData && localData.roles) || []).map((entry) => ({
+            value: "local:role:" + entry.stem,
+            label: entry.name || entry.stem,
+          })),
+        },
+        {
+          label: "Local Personas",
+          entries: ((localData && localData.personas) || []).map((entry) => ({
+            value: "local:persona:" + entry.stem,
+            label: entry.name || entry.stem,
+          })),
+        },
+        {
+          label: "Online (your published records)",
+          entries: ((onlineData && onlineData.records) || []).map((record) => ({
+            value: "online:" + record.filename,
+            label: record.name + (record.updated_at
+              ? " · " + String(record.updated_at).slice(0, 10) : ""),
+          })),
+        },
+      ];
+      editCharacterSelect.innerHTML = "";
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = "— New character —";
+      editCharacterSelect.appendChild(blank);
+      groups.forEach((group) => {
+        if (!group.entries.length) return;
+        const optgroup = document.createElement("optgroup");
+        optgroup.label = group.label;
+        group.entries.forEach((entry) => {
+          const option = document.createElement("option");
+          option.value = entry.value;
+          option.textContent = entry.label;
+          optgroup.appendChild(option);
+        });
+        editCharacterSelect.appendChild(optgroup);
+      });
+      editCharacterSelect.value = previous;
+    }
+
+    // Re-read the local (Name!local roles and personas) and online (own creator
+    // pack records) lists. One failing group stays empty instead of breaking
+    // the other.
+    async function refreshEditCharacterOptions() {
+      if (!editCharacterSelect) return;
+      let localData = { roles: [], personas: [] };
+      let onlineData = { records: [] };
+      try {
+        const response = await fetch("/api/character_gen/local", { cache: "no-store" });
+        if (response.ok) localData = await response.json();
+      } catch (error) {
+        // The local group stays empty.
+      }
+      try {
+        const response = await fetch("/api/character_gen/online", { cache: "no-store" });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok && data.ok) onlineData = data;
+      } catch (error) {
+        // The online group stays empty.
+      }
+      fillEditCharacterOptions(localData, onlineData);
+    }
+
+    // Select *value* in the dropdown, adding an option for it when the fresh
+    // list does not have it yet (deep links, a just-published record).
+    async function selectEditOption(value) {
+      if (!editCharacterSelect) return;
+      if (value && !Array.from(editCharacterSelect.options).some((option) => option.value === value)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value;
+        editCharacterSelect.appendChild(option);
+      }
+      editCharacterSelect.value = value;
+    }
+
+    async function dataUrlToFile(dataUrl, filename) {
+      const response = await fetch(dataUrl);
+      const blob = await response.blob();
+      return new File([blob], filename, { type: blob.type || "image/png" });
+    }
+
+    async function applyLoadedPortrait(dataUrl, name) {
+      if (!dataUrl) return;
+      try {
+        const safe = String(name || "portrait").replace(/[^A-Za-z0-9_-]+/g, "_") || "portrait";
+        const file = await dataUrlToFile(dataUrl, safe + ".png");
+        await processImageFile(file);
+      } catch (error) {
+        setImageStatus("The saved portrait could not be loaded: "
+          + (error && error.message ? error.message : error), true);
+      }
+    }
+
+    // Section 3 values are not stored with a saved character, so loading one
+    // clears the form first; otherwise the previously viewed character's details
+    // would linger until "Fill Character Details from Description" is used.
+    function resetCharacterDetailFields() {
+      const section = document.getElementById("characterDetailsSection");
+      if (!section) return;
+      section.querySelectorAll("input, select, textarea").forEach((field) => {
+        if (field.type === "checkbox" || field.type === "radio") {
+          field.checked = false;
+        } else {
+          field.value = "";
+        }
+      });
+      document.getElementById("adultPreset").value = "custom";
+      document.getElementById("adultAgeMode").value = "All ages";
+      document.getElementById("consentStandard").value = "Consent required";
+      const imperialHeightUnit = section.querySelector('input[name="heightUnit"][value="imperial"]');
+      if (imperialHeightUnit) {
+        imperialHeightUnit.checked = true;
+        imperialHeightUnit.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+
+    // Fill the editable fields from a loaded record. Section 2 keeps the
+    // original description, Section 4 the current profile/output.
+    function fillLoadedFields(payload) {
+      resetCharacterDetailFields();
+      description.value = payload.description || "";
+      resizeTextarea(description);
+      characterOutputInput.value = payload.output || payload.description || "";
+      resizeTextarea(characterOutputInput);
+      characterSummaryInput.value = payload.summary || "";
+      resizeTextarea(characterSummaryInput);
+      characterTagsInput.value = payload.tags || "";
+      const imagePromptInput = document.getElementById("imagePrompt");
+      imagePromptInput.value = payload.image_prompt || "";
+      resizeTextarea(imagePromptInput);
+      openingSceneInput.value = payload.opening_scene || "";
+      resizeTextarea(openingSceneInput);
+      characterSourceUrlInput.value = payload.source_url || "";
+      if (payload.name) {
+        characterNameInput.value = payload.name;
+        characterNameWasEdited = true;
+      }
+    }
+
+    async function loadLocalCharacter(kind, stem) {
+      if (!stem) {
+        resetEditTarget();
+        return;
+      }
+      setPublishStatus("", false);
+      const response = await fetch(
+        "/api/character_gen/local/load?kind=" + encodeURIComponent(kind)
+        + "&stem=" + encodeURIComponent(stem),
+        { cache: "no-store" }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+      clearCharacterImage();
+      fillLoadedFields({
+        name: data.name,
+        description: data.description,
+        output: data.description,
+        opening_scene: data.opening_scene,
+      });
+      await applyLoadedPortrait(data.image_data_url, data.name);
+      editTarget = {
+        state: "local",
+        kind,
+        stem: data.stem || stem,
+        filename: "",
+      };
+      await selectEditOption(editOptionValue(editTarget));
+      setEditTargetStatus();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    async function loadOnlineRecord(filename) {
+      if (!filename) {
+        resetEditTarget();
+        return;
+      }
+      setPublishStatus("", false);
+      const response = await fetch(
+        "/api/character_gen/online/load?filename=" + encodeURIComponent(filename),
+        { cache: "no-store" }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+      clearCharacterImage();
+      fillLoadedFields({
+        name: data.name,
+        description: data.original_description || data.description,
+        output: data.description,
+        summary: data.summary,
+        tags: (data.tags || []).join(", "),
+        image_prompt: data.image_prompt,
+        opening_scene: data.opening_scene,
+        source_url: data.source_url,
+      });
+      await applyLoadedPortrait(data.image_data_url, data.name);
+      editTarget = {
+        state: "online",
+        kind: "",
+        stem: "",
+        filename,
+      };
+      await selectEditOption(editOptionValue(editTarget));
+      setEditTargetStatus();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    // One handler for the dropdown: "online:<filename>", "local:<kind>:<stem>"
+    // or "" (new character).
+    if (editCharacterSelect) {
+      editCharacterSelect.addEventListener("change", async () => {
+        const value = editCharacterSelect.value;
+        try {
+          if (!value) {
+            resetEditTarget();
+            return;
+          }
+          if (value.startsWith("online:")) {
+            await loadOnlineRecord(value.slice("online:".length));
+            return;
+          }
+          const match = /^local:(role|persona):(.+)$/.exec(value);
+          if (!match) throw new Error("Unknown character selection.");
+          await loadLocalCharacter(match[1], match[2]);
+        } catch (error) {
+          setPublishStatus(error.message || "Could not load the selected character.", true);
+          // Nothing was loaded: snap the dropdown back to the current target.
+          await selectEditOption(editTarget ? editOptionValue(editTarget) : "");
+        }
+      });
+    }
+
+    // Fill the dropdown on load and honour ?local=<kind>&stem= / ?online=<file>
+    // links (handy bookmarks; the Browser no longer links here).
+    (async function initCharacterPickers() {
+      await refreshEditCharacterOptions();
+      const params = new URLSearchParams(window.location.search);
+      const localKind = String(params.get("local") || "").toLowerCase();
+      const localStem = String(params.get("stem") || "");
+      const onlineFile = String(params.get("online") || "");
+      try {
+        if ((localKind === "role" || localKind === "persona") && localStem) {
+          await selectEditOption("local:" + localKind + ":" + localStem);
+          await loadLocalCharacter(localKind, localStem);
+        } else if (onlineFile) {
+          await selectEditOption("online:" + onlineFile);
+          await loadOnlineRecord(onlineFile);
+        }
+      } catch (error) {
+        setPublishStatus(error.message || "Could not load the selected character.", true);
+      }
+    })();
 
     function setPublishStatus(message, isError) {
       publishStatus.textContent = message;
@@ -2531,14 +3072,18 @@
       return data;
     }
 
-    async function saveCharacterLocally(type, name, description, imageBase64, gistId, openingScene) {
+    async function saveCharacterLocally(type, name, description, imageBase64, openingScene, options) {
+      const extra = options || {};
       return postCharacterJson("/api/character_gen/save_local", {
         type,
         name,
         character_description: description,
         image_base64: imageBase64,
-        gist_id: gistId,
-        opening_scene: openingScene
+        opening_scene: openingScene,
+        // New saves always land on Name!local; a re-edit overwrites the same
+        // stem verbatim.
+        overwrite: Boolean(extra.overwrite),
+        stem: extra.stem || ""
       });
     }
 
@@ -2555,8 +3100,16 @@
         // Optional: the SpicyChat/JanitorAI link this character was copied from.
         // Blank means the record simply has no source_url key.
         source_url: characterSourceUrlInput.value.trim(),
-        image_base64: imageBase64 || ""
+        image_base64: imageBase64 || "",
+        // The original Section 2 description, kept as the Generator Snapshot.
+        snapshot: document.getElementById("characterDescription").value.trim()
       };
+      // Re-editing a loaded online record replaces it in place under its own
+      // Character_<Slug>.md filename instead of adding a _2 copy.
+      if (editTarget && editTarget.state === "online" && editTarget.filename) {
+        payload.replace = true;
+        payload.filename = editTarget.filename;
+      }
 
       const result = await postCharacterJson("/api/creator_pack/character", payload);
       if (!result.html_url) throw new Error("GitHub updated the creator gist but returned no URL.");
@@ -2564,7 +3117,8 @@
         url: result.html_url,
         id: result.gist_id || "",
         filename: result.filename || "",
-        thumbnailWarning: result.thumb_warning || ""
+        thumbnailWarning: result.thumb_warning || "",
+        replaced: Boolean(result.replaced)
       };
     }
 
@@ -2592,8 +3146,14 @@
       let contentType = "";
       try {
         if (mode === "local" || mode === "both") {
-          contentType = await chooseLocalPublishType();
-          if (!contentType) return;
+          // Editing a loaded local role/persona keeps its own kind; anything
+          // else asks whether the local copy is a role or a persona.
+          if (editTarget && editTarget.state === "local") {
+            contentType = editTarget.kind;
+          } else {
+            contentType = await chooseLocalPublishType();
+            if (!contentType) return;
+          }
           if (!processedImageBlob) {
             throw new Error("Upload a character image before saving a local portrait.");
           }
@@ -2614,17 +3174,16 @@
         }
 
         if (mode === "local" || mode === "both") {
-          if (mode === "both" && !onlineResult.id) {
-            throw new Error("The creator Gist returned no ID, so the linked local files were not saved.");
-          }
           showStatus("Saving character locally", "Writing the character Markdown and portrait files...", true);
           localResult = await saveCharacterLocally(
             contentType,
             name,
             description,
             imageBase64,
-            onlineResult ? onlineResult.id : "",
-            contentType === "role" ? openingSceneInput.value.trim() : ""
+            contentType === "role" ? openingSceneInput.value.trim() : "",
+            editTarget && editTarget.state === "local"
+              ? { overwrite: true, stem: editTarget.stem }
+              : {}
           );
         }
 
@@ -2635,7 +3194,8 @@
         }
         if (onlineResult) {
           messages.push(
-            "Published online as " + (onlineResult.filename || "a creator record") +
+            (onlineResult.replaced ? "Replaced online record " : "Published online as ") +
+            (onlineResult.filename || "a creator record") +
             ": " + onlineResult.url
           );
           if (onlineResult.thumbnailWarning) messages.push(onlineResult.thumbnailWarning);
@@ -2647,6 +3207,8 @@
         window.scrollTo({ top: 0, behavior: "smooth" });
         setPublishStatus(message, false);
         showStatus("Character published", message, false);
+        // The pack/local folders changed: refresh the edit dropdown.
+        refreshEditCharacterOptions();
       } catch (error) {
         let message = error.message || "The character could not be published.";
         if (onlineResult && !localResult && mode === "both") {

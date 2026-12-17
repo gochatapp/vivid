@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 import system.web_server as ws  # noqa: E402
 from system.character_generator import (  # noqa: E402
     CHARACTER_DETAILS_SCHEMA,
+    normalize_character_details,
     load_allowed_character_tag_categories,
     load_allowed_character_tags,
 )
@@ -50,6 +51,12 @@ async def run():
         load_allowed_character_tags()
     ) + 4
     assert sum("Historical" in tags for tags in tag_categories.values()) == 2
+    assert normalize_character_details(
+        {"relationshipToUser": "Partner / Spouse"}
+    )["relationshipToUser"] == "Partner / Spouse"
+    assert normalize_character_details(
+        {"relationshipToUser": "Nemesis"}
+    )["relationshipToUser"] == ""
 
     provider = FakeProvider()
     server_config = {
@@ -99,6 +106,44 @@ async def run():
             assert "Species / Nationality / Ethnicity" in page_body
             assert 'id="species" type="text" placeholder="Romulan, Japanese, Canadian, American, Spanish..."' in page_body
             assert 'id="species" type="text" value="Human"' not in page_body
+            assert "Role, Relationship &amp; Living Situation" in page_body
+            assert 'id="relationshipToUser"' in page_body
+            for relationship in (
+                "Roommate",
+                "Classmate",
+                "Friend",
+                "Coworker",
+                "Manager / Boss",
+                "Close Friend",
+                "Partner / Spouse",
+                "Family",
+                "Online / Gaming Friend",
+                "Neighbor",
+                "Met in Person / Out &amp; About",
+                "Other",
+            ):
+                assert f"<option>{relationship}</option>" in page_body
+            assert 'relationshipToUser: document.getElementById("relationshipToUser").value' in page_body
+            assert '["Relationship to User", fields.relationshipToUser]' in page_body
+            assert '["eyeColor", "relationshipToUser", "livingSituation"' in page_body
+            assert 'id="characterDetailsSection"' in page_body
+            assert 'id="fillDetailsFromDescriptionBtn"' in page_body
+            assert 'id="fillDetailsStatus"' in page_body
+            assert "Fill Character Details from Description" in page_body
+            assert "const CHARACTER_DESCRIPTION_FIELD_MAP = {" in page_body
+            assert (
+                '"Relationship to User": { kind: "select", field: "relationshipToUser" }'
+                in page_body
+            )
+            assert "function parseCharacterDescription(text, options)" in page_body
+            assert "parseCharacterDescription(characterOutputInput.value)" in page_body
+            assert "applyCharacterFields(parsed)" in page_body
+            assert (
+                'fillDetailsFromDescriptionBtn.addEventListener("click", fillDetailsFromDescription)'
+                in page_body
+            )
+            assert "function resetCharacterDetailFields()" in page_body
+            assert "resetCharacterDetailFields();" in page_body
             assert "framing the character from mid-thigh up" in page_body
             assert "quality terms such as 4K" in page_body
             assert page_body.count('log_context: "character_gen"') == 2
@@ -177,6 +222,9 @@ async def run():
                 "Generate hair color with AI",
             ):
                 assert label not in page_body
+            assert 'aria-label="Generate origin or hometown with AI"' not in page_body
+            assert 'aria-label="Generate occupation with AI"' not in page_body
+            assert 'title="AI fill placeholder"' not in page_body
 
             tags_response = await client.get("/api/character_gen_tags")
             tags_data = await tags_response.json()
@@ -239,6 +287,7 @@ async def run():
                 "Cold & analytical",
             ]
             assert fields["relationshipPace"] == ""
+            assert fields["relationshipToUser"] == ""
 
             _, messages, options = provider.calls[-1]
             assert messages[0]["role"] == "system"
