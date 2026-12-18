@@ -103,6 +103,7 @@ class FakeGitHub:
     def __init__(self):
         self.gists = {}       # gist_id -> {owner, description, updated_at, files}
         self.listings = {}    # login -> [gist ids]
+        self.etag_revision = {}   # gist_id -> revision number (bump = changed)
         self.calls = []
 
     def add_gist(self, gist_id, owner, files, description="", updated_at=""):
@@ -159,7 +160,7 @@ class FakeGitHub:
             gist_id = url[len(prefix + "/gists/"):].split("?")[0]
             if gist_id not in self.gists:
                 return FakeResponse(404, {"message": "Not Found"})
-            etag = f'"{gist_id}-1"'
+            etag = f'"{gist_id}-{self.etag_revision.get(gist_id, 1)}"'
             if headers.get("If-None-Match") == etag:
                 return FakeResponse(304, None, "", {"ETag": etag})
             return FakeResponse(200, self._gist_json(gist_id),
@@ -458,7 +459,9 @@ def run():
                 return FakeResponse(200, None, self.html)
 
         page = SearchPage(f'href="/randomuser/{"a" * 32}"')
+        sd.search_gists_by_filename = original_search   # the real builder
         ids = sd.search_gists_by_filename(page, "Character", 2)
+        sd.search_gists_by_filename = fake_search
         url = page.urls[0] if page.urls else ""
         check("search sorts by most recently updated",
               "s=updated" in url and "o=desc" in url, url)
@@ -478,7 +481,7 @@ def run():
         check("an unchecked search hit is a candidate too",
               NOT_A_PACK in new_gists, str(sorted(new_gists)))
         check("both filename terms were searched",
-              search_calls[:2] == ["Character", "Story"], str(search_calls))
+              {"Character", "Story"} <= set(search_calls), str(search_calls))
 
         print("\na search hit without a record file is remembered as a reject")
         sd.sync_gist(fake, NOT_A_PACK, search_db, refresh=True)
@@ -508,6 +511,7 @@ def run():
         fake.gists[NOT_A_PACK]["files"] = {
             "Character_Solo.md": character_markdown("Solo", "A lone walker.")}
         fake.gists[NOT_A_PACK]["updated_at"] = "2026-10-20T09:00:00Z"
+        fake.etag_revision[NOT_A_PACK] = 2
         counts = sd.sync_gist(fake, NOT_A_PACK, search_db)
         check("a changed reject becomes a pack and leaves the rejects",
               counts["synced"] == 1 and NOT_A_PACK in search_db.gists
