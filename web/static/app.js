@@ -336,6 +336,29 @@ async function parseStoreResponse(res, label) {
   }
 }
 
+// /api/store answers 502 whenever the server itself could not reach GitHub
+// (rate limit, DNS/TLS failure, timeout) and puts the real cause in the JSON
+// body: {"error": "Could not load store data: ..."}. Read that instead of
+// reporting a bare status code, so the grid shows why the store is empty.
+// A 502 from a reverse proxy has an HTML body, which leaves the generic hint.
+async function storeFailureReason(res) {
+  const status = "HTTP " + res.status + " loading /api/store";
+  let detail = "";
+  try {
+    const body = await res.json();
+    detail = String((body && (body.error || body.message)) || "").trim();
+  } catch (_) {
+    detail = "";
+  }
+  // The message built here already opens with "Could not load store data: ".
+  detail = detail.replace(/^Could not load store data:\s*/i, "").replace(/\.\s*$/, "");
+  if (!detail) {
+    return "Could not load store data: " + status +
+      ". Ensure the backend is running and /api/store is accessible.";
+  }
+  return "Could not load store data: " + status + ": " + detail + ".";
+}
+
 const grid = document.getElementById("grid");
 const tpl = document.getElementById("cardTpl");
 const tabStories = document.getElementById("tabStories");
@@ -529,7 +552,10 @@ async function load() {
       DATA = mergeStoreData(parts);
     } else {
       const res = await fetch("/api/store", { cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status + " loading /api/store");
+      if (!res.ok) {
+        grid.textContent = await storeFailureReason(res);
+        return;
+      }
       DATA = normalizeStoreData(await parseStoreResponse(res, "/api/store"));
     }
   } catch (e) {

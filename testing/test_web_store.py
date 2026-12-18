@@ -264,7 +264,84 @@ async def run():
             resp = await client.get("/api/store")
             check("upstream failure -> 502", resp.status == 502,
                   f"got {resp.status}")
-            check("error payload", "error" in await resp.json())
+            error_body = await resp.json()
+            check("error payload", "error" in error_body)
+            # The browser shows this text in the grid, so it has to carry the
+            # real reason and not just "store failed".
+            check("error carries the upstream reason",
+                  "upstream down" in str(error_body.get("error", "")),
+                  str(error_body))
+
+            # --- GitHub error mapping --------------------------------------
+            # The store gist is public, so the browser needs no GitHub account.
+            # A 401 therefore means the configured token was sent and refused
+            # (expired or revoked), which is what the grid has to say.
+            print("\nGitHub error mapping")
+
+            class FakeResponse:
+                def __init__(self, status, body="", headers=None):
+                    self.status = status
+                    self._body = body
+                    self.headers = headers or {}
+
+                async def text(self):
+                    return self._body
+
+                async def json(self):
+                    return {}
+
+            class FakeGet:
+                def __init__(self, response):
+                    self._response = response
+
+                async def __aenter__(self):
+                    return self._response
+
+                async def __aexit__(self, *exc):
+                    return False
+
+            class FakeSession:
+                def __init__(self, response):
+                    self._response = response
+
+                def get(self, *args, **kwargs):
+                    return FakeGet(self._response)
+
+            real_fetch_gist = originals["_fetch_gist"]
+            try:
+                await real_fetch_gist(
+                    FakeSession(FakeResponse(
+                        401, '{"message":"Bad credentials"}',
+                        {"github-authentication-token-expiration": "2026-01-01 00:00:00 UTC"},
+                    )),
+                    GIST_ID,
+                )
+            except RuntimeError as exc:
+                message = str(exc)
+                check("401 names the expired/revoked token",
+                      "GITHUB_TOKEN" in message and "expired or revoked" in message,
+                      message)
+                check("401 reports GitHub's token expiration",
+                      "2026-01-01 00:00:00 UTC" in message, message)
+            else:
+                check("401 names the expired/revoked token", False, "no error raised")
+                check("401 reports GitHub's token expiration", False, "no error raised")
+
+            try:
+                await real_fetch_gist(FakeSession(FakeResponse(403)), GIST_ID)
+            except RuntimeError as exc:
+                check("403 keeps the rate limit hint",
+                      "rate limit" in str(exc), str(exc))
+            else:
+                check("403 keeps the rate limit hint", False, "no error raised")
+
+            try:
+                await real_fetch_gist(FakeSession(FakeResponse(404)), GIST_ID)
+            except RuntimeError as exc:
+                check("404 still says the gist is missing",
+                      "Gist not found" in str(exc), str(exc))
+            else:
+                check("404 still says the gist is missing", False, "no error raised")
 
             # Restore the working stub for the remaining sections.
             web_server._fetch_store_db = fake_fetch_store_db

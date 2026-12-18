@@ -1608,6 +1608,19 @@ async def _fetch_gist(session: aiohttp.ClientSession, gist_id: str) -> dict:
     ) as resp:
         if resp.status == 404:
             raise RuntimeError(f"Gist not found: {gist_id}")
+        if resp.status == 401:
+            # The store gist is public, so a 401 means the configured token was
+            # sent and refused: a classic token stops working on its expiry date
+            # (or when revoked). GitHub sends the expiry in
+            # ``github-authentication-token-expiration``.
+            expires = resp.headers.get("github-authentication-token-expiration") if resp.headers else None
+            reason = f" (token expiration: {expires})" if expires else ""
+            raise RuntimeError(
+                "GitHub rejected GITHUB_TOKEN with 401 Bad credentials"
+                f"{reason}. The token is expired or revoked; create a new token "
+                "with the 'gist' scope and paste it into the Setup page or "
+                "config.yaml."
+            )
         if resp.status == 403:
             raise RuntimeError(
                 "GitHub API rate limit exceeded. Add GITHUB_TOKEN to config.yaml "
@@ -1732,6 +1745,13 @@ async def api_store(request: Request) -> Response:
     try:
         data = await _fetch_store_db()
     except Exception as exc:
+        # Print too: on a headless Linux box (nohup.out) this is the only place
+        # the real cause shows up - GitHub rate limit from a missing
+        # GITHUB_TOKEN, DNS/TLS failure, timeout, or a gist that lost its files.
+        print(
+            f"Store fetch failed ({type(exc).__name__}): {exc}",
+            flush=True,
+        )
         return web.json_response(
             {"error": f"Could not load store data: {exc}"}, status=502
         )

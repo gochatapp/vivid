@@ -582,6 +582,47 @@ async function runFile(scriptPath) {
         local.isInstalledAs("persona", ada.gist_id, "Ada-Lovelace") === false &&
         local.isInstalledAs("role", ada.gist_id, "Ada-Lovelace") === true);
 
+  // --- /api/store failures -----------------------------------------------
+  // The server answers 502 with the real cause in its JSON body (GitHub rate
+  // limit, DNS/TLS failure, timeout). The grid must show that text: a bare
+  // "HTTP 502" hides why the browser is empty on another machine.
+  console.log("\nstore load failure");
+  const jsonFailure = (body) => ({
+    ok: false,
+    status: 502,
+    json: async () => body,
+    text: async () => JSON.stringify(body)
+  });
+  const htmlFailure = {
+    ok: false,
+    status: 502,
+    json: async () => { throw new SyntaxError("Unexpected token <"); },
+    text: async () => "<html><body>502 Bad Gateway</body></html>"
+  };
+  const rateLimitMessage = await local.storeFailureReason(jsonFailure({
+    error: "Could not load store data: GitHub API rate limit exceeded. " +
+      "Add GITHUB_TOKEN to config.yaml for higher limits (5000/hr vs 60/hr)."
+  }));
+  check("a server 502 shows the upstream reason",
+        rateLimitMessage.startsWith("Could not load store data: HTTP 502 loading /api/store: ") &&
+        rateLimitMessage.includes("GitHub API rate limit exceeded"),
+        rateLimitMessage);
+  check("the server message is not repeated",
+        !rateLimitMessage.includes("Could not load store data: Could not load store data"),
+        rateLimitMessage);
+  check("the reason ends with a single period",
+        rateLimitMessage.endsWith(".") && !rateLimitMessage.endsWith(".."),
+        rateLimitMessage);
+  const proxyMessage = await local.storeFailureReason(htmlFailure);
+  check("a proxy 502 with an HTML body keeps the generic hint",
+        proxyMessage === "Could not load store data: HTTP 502 loading /api/store. " +
+          "Ensure the backend is running and /api/store is accessible.",
+        proxyMessage);
+  const emptyBodyMessage = await local.storeFailureReason(jsonFailure({}));
+  check("a 502 without an error field keeps the generic hint",
+        emptyBodyMessage.includes("Ensure the backend is running"),
+        emptyBodyMessage);
+
   // scan_data.json exports no occupation, so a character card resolves it from
   // the record markdown's "Occupation:" profile line.
   console.log("\ncharacter occupation");

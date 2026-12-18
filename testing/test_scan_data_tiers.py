@@ -167,7 +167,7 @@ class FakeGitHub:
         return FakeResponse(500, {"message": f"unexpected GET {url}"})
 
 
-def write_config(tmp: Path, curated=("curatedgal",)) -> Path:
+def write_config(tmp: Path, curated=("curatedgal",), search=False) -> Path:
     path = tmp / "scan_data.yaml"
     # The curated allowlist is scan_data_curated.txt next to the config file.
     (tmp / "scan_data_curated.txt").write_text(
@@ -190,7 +190,7 @@ def write_config(tmp: Path, curated=("curatedgal",)) -> Path:
         "  page_pause: 0\n"
         "  search_page_pause: 0\n"
         "  rate_limit_pause: 0\n"
-        "  search_discovery: false\n",
+        f"  search_discovery: {'true' if search else 'false'}\n",
         encoding="utf-8",
     )
     return path
@@ -245,10 +245,11 @@ def run():
 
     original_search = sd.search_gists_by_filename
     search_calls = []
+    searched = {}       # term -> gist ids the stub search returns on page 1
 
     def fake_search(session, term, page=1):
         search_calls.append(term)
-        return set()
+        return set(searched.get(term, set())) if page == 1 else set()
 
     print("\nmanifest-less pack test")
     check("a gist with a record file is a pack",
@@ -438,6 +439,137 @@ def run():
         check("remaining community pack stays community",
               list(community_doc["gists"]) == [EXPLICIT_GIST],
               str(list(community_doc["gists"])))
+
+        print("\nsearch discovery: community packs found without a list")
+        write_config(tmp, curated=("curatedgal",), search=True)
+        point_outputs_at(tmp, config_path)
+        check("search_discovery config knob is read",
+              sd.SEARCH_DISCOVERY is True, str(sd.SEARCH_DISCOVERY))
+
+        class SearchPage:
+            """Stub of the gist search HTML endpoint."""
+
+            def __init__(self, html):
+                self.html = html
+                self.urls = []
+
+            def get(self, url, timeout=None):
+                self.urls.append(url)
+                return FakeResponse(200, None, self.html)
+
+        page = SearchPage(f'href="/randomuser/{"a" * 32}"')
+        ids = sd.search_gists_by_filename(page, "Character", 2)
+        url = page.urls[0] if page.urls else ""
+        check("search sorts by most recently updated",
+              "s=updated" in url and "o=desc" in url, url)
+        check("search is narrowed to the record extension",
+              "extension%3Amd" in url, url)
+        check("search asks for the requested page", "p=2" in url, url)
+        check("search page ids come back lowercased",
+              ids == {"a" * 32}, str(ids))
+
+        searched.update({"Character": {COMMUNITY_GIST, NOT_A_PACK},
+                         "Story": set()})
+        search_calls.clear()
+        search_db = sd.DataDB()
+        new_gists = sd.discovery_pass(fake, search_db)
+        check("a community pack found by search is a candidate",
+              COMMUNITY_GIST in new_gists, str(sorted(new_gists)))
+        check("an unchecked search hit is a candidate too",
+              NOT_A_PACK in new_gists, str(sorted(new_gists)))
+        check("both filename terms were searched",
+              search_calls[:2] == ["Character", "Story"], str(search_calls))
+
+        print("\na search hit without a record file is remembered as a reject")
+        sd.sync_gist(fake, NOT_A_PACK, search_db, refresh=True)
+        reject = search_db.rejects.get(NOT_A_PACK)
+        check("recordless search hit is not indexed",
+              NOT_A_PACK not in search_db.gists, str(list(search_db.gists)))
+        check("recordless search hit is remembered", reject is not None)
+        check("the reject keeps the gist etag for a conditional GET",
+              reject is not None and reject.etag == f'"{NOT_A_PACK}-1"',
+              reject.etag if reject else "")
+        new_gists = sd.discovery_pass(fake, search_db)
+        check("a recently rejected hit is not a candidate again",
+              NOT_A_PACK not in new_gists, str(sorted(new_gists)))
+        calls_before = len(fake.calls)
+        counts = sd.sync_gist(fake, NOT_A_PACK, search_db)
+        check("re-checking a reject is a conditional GET (304, no index)",
+              counts["synced"] == 0 and NOT_A_PACK not in search_db.gists,
+              str(counts))
+        check("the re-check sent If-None-Match",
+              len(fake.calls) > calls_before, str(fake.calls[calls_before:]))
+
+        search_db.rejects[NOT_A_PACK].rejected_at = "2000-01-01T00:00:00Z"
+        new_gists = sd.discovery_pass(fake, search_db)
+        check("an old reject is looked at again",
+              NOT_A_PACK in new_gists, str(sorted(new_gists)))
+
+        fake.gists[NOT_A_PACK]["files"] = {
+            "Character_Solo.md": character_markdown("Solo", "A lone walker.")}
+        fake.gists[NOT_A_PACK]["updated_at"] = "2026-10-20T09:00:00Z"
+        counts = sd.sync_gist(fake, NOT_A_PACK, search_db)
+        check("a changed reject becomes a pack and leaves the rejects",
+              counts["synced"] == 1 and NOT_A_PACK in search_db.gists
+              and NOT_A_PACK not in search_db.rejects, str(counts))
+        print("\nrejects live in the SQLite mirror only")
+        search_db.rejects["f" * 32] = sd.RejectInfo(
+            gist_id="f" * 32, etag='"f-1"',
+            updated_at="2026-10-12T09:00:00Z",
+            rejected_at="2026-10-12T09:00:00Z")
+        conn = sd.connect_db()
+        sd.rebuild_mirror(conn, search_db)
+        mirrored_rejects = sd.load_rejects(conn)
+        check("mirror round-trips search rejects",
+              "f" * 32 in mirrored_rejects
+              and mirrored_rejects["f" * 32].etag == '"f-1"',
+              str(sorted(mirrored_rejects)))
+        check("load_mirror carries the rejects",
+              "f" * 32 in sd.load_mirror(conn).rejects)
+        conn.close()
+        sd.save_index(search_db)
+        saved_community = json.loads(
+            sd.COMMUNITY_JSON_PATH.read_text(encoding="utf-8"))
+        check("the published index carries no rejects",
+              "rejects" not in saved_community,
+              str(list(saved_community)))
+
+        print("\nend-to-end scan: search finds the community pack,"
+              " rejects persist")
+        junk_gist = "1" * 32
+        fake.add_gist(junk_gist, "nobody", {"notes.md": "just notes"})
+        searched.update({"Character": {COMMUNITY_GIST, junk_gist},
+                         "Story": set()})
+        original_session = sd.create_github_session
+        sd.create_github_session = lambda: fake
+        try:
+            code = sd.run_scan(init=True)
+            check("--init scan with search succeeds", code == 0, str(code))
+            community_doc = json.loads(
+                sd.COMMUNITY_JSON_PATH.read_text(encoding="utf-8"))
+            check("community half holds the searched community packs",
+                  sorted(community_doc["gists"]) == sorted(
+                      [EXPLICIT_GIST, COMMUNITY_GIST]),
+                  str(sorted(community_doc["gists"])))
+            curated_doc = json.loads(sd.JSON_PATH.read_text(encoding="utf-8"))
+            check("curated half is unaffected by the search",
+                  CURATED_GIST in curated_doc["gists"]
+                  and COMMUNITY_GIST not in curated_doc["gists"],
+                  str(sorted(curated_doc["gists"])))
+            conn = sd.connect_db()
+            rejects = sd.load_rejects(conn)
+            conn.close()
+            check("the non-pack search hit is stored as a reject",
+                  junk_gist in rejects, str(sorted(rejects)))
+
+            calls_before = len(fake.calls)
+            code = sd.run_scan()
+            check("second scan succeeds", code == 0, str(code))
+            fetched = " ".join(fake.calls[calls_before:])
+            check("a fresh reject is not fetched again",
+                  f"/gists/{junk_gist}" not in fetched, fetched)
+        finally:
+            sd.create_github_session = original_session
     finally:
         sd.search_gists_by_filename = original_search
 
