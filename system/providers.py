@@ -3,24 +3,47 @@ LLM Provider abstraction layer.
 Extracted from vivid.py PROVIDER ABSTRACTION LAYER section.
 """
 
+import importlib.util
 import json
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, AsyncIterator
 
-# Provider implementations
-from ollama import AsyncClient as OllamaAsyncClient
 
-try:
+# =============================================================================
+# LAZY SDK LOADING
+# =============================================================================
+# The provider SDKs are large: importing ``openai`` alone pulls in a few
+# thousand modules (openai.types.*) and takes seconds on Windows, especially
+# with a cold disk cache. Importing them at module scope meant ``python -m
+# system`` appeared frozen while ``system`` was imported, so the SDKs are now
+# only imported when a provider actually builds its client.
+#
+# ``_sdk_available`` uses ``find_spec`` (a file look-up, not an import) so a
+# missing package still raises the same ``ImportError`` from a provider's
+# constructor without paying the import cost.
+
+def _sdk_available(module_name: str) -> bool:
+    """Return True when ``module_name`` can be imported, without importing it."""
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _import_ollama_client():
+    from ollama import AsyncClient
+    return AsyncClient
+
+
+def _import_openai_client():
     from openai import AsyncOpenAI
-except ImportError:
-    AsyncOpenAI = None
+    return AsyncOpenAI
 
-try:
+
+def _import_genai():
     from google import genai
     from google.genai import types
-except ImportError:
-    genai = None
-    types = None
+    return genai, types
 
 
 # =============================================================================
@@ -87,10 +110,28 @@ class OllamaProvider(LLMProvider):
 
     def __init__(self, name: str, config: Dict[str, Any]):
         super().__init__(name, config)
-        url = config.get("url")
-        api_key = config.get("api_key")
+        if not _sdk_available("ollama"):
+            raise ImportError("ollama package not installed. Run: pip install ollama")
+        self._client = None
+
+    def _build_client(self):
+        OllamaAsyncClient = _import_ollama_client()
+        url = self.config.get("url")
+        api_key = self.config.get("api_key")
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else None
-        self.client = OllamaAsyncClient(host=url, headers=headers, timeout=None)
+        return OllamaAsyncClient(host=url, headers=headers, timeout=None)
+
+    @property
+    def client(self):
+        """The SDK client, created on first use (keeps the import off startup)."""
+        if self._client is None:
+            self._client = self._build_client()
+        return self._client
+
+    @client.setter
+    def client(self, value):
+        # Tests inject fake clients here instead of talking to a real server.
+        self._client = value
 
     async def chat(self, model: str, messages: List[Dict[str, str]], options: Dict[str, Any]) -> str:
         ollama_options = {**options}
@@ -125,21 +166,36 @@ class OpenAICompatibleProvider(LLMProvider):
 
     def __init__(self, name: str, config: Dict[str, Any]):
         super().__init__(name, config)
-        if AsyncOpenAI is None:
+        if not _sdk_available("openai"):
             raise ImportError("openai package not installed. Run: pip install openai")
 
-        url = config.get("url")
-        api_key = config.get("api_key", "not-needed")
-        extra_headers = config.get("extra_headers", {})
         self.models_url = config.get("models_url")
+        self.model_aliases = config.get("model_aliases", {})
+        self._client = None
 
-        self.client = AsyncOpenAI(
+    def _build_client(self):
+        AsyncOpenAI = _import_openai_client()
+        url = self.config.get("url")
+        api_key = self.config.get("api_key", "not-needed")
+        extra_headers = self.config.get("extra_headers", {})
+        return AsyncOpenAI(
             base_url=url,
             api_key=api_key,
             default_headers=extra_headers if extra_headers else None,
             timeout=None
         )
-        self.model_aliases = config.get("model_aliases", {})
+
+    @property
+    def client(self):
+        """The SDK client, created on first use (keeps the import off startup)."""
+        if self._client is None:
+            self._client = self._build_client()
+        return self._client
+
+    @client.setter
+    def client(self, value):
+        # Tests inject fake clients here instead of talking to a real server.
+        self._client = value
 
     def _resolve_model(self, model: str) -> str:
         return self.model_aliases.get(model, model)
@@ -244,15 +300,32 @@ class GeminiProvider(LLMProvider):
 
     def __init__(self, name: str, config: Dict[str, Any]):
         super().__init__(name, config)
-        if genai is None or types is None:
+        if not _sdk_available("google.genai"):
             raise ImportError("google-genai package not installed. Run: pip install google-genai")
 
         api_key = config.get("api_key")
         if not api_key:
             raise ValueError("Gemini provider requires 'api_key' in config")
 
-        self.client = genai.Client(api_key=api_key)
+        self._api_key = api_key
+        self._client = None
         self.model_name = config.get("model", "gemini-1.5-flash")
+
+    def _build_client(self):
+        genai, _types = _import_genai()
+        return genai.Client(api_key=self._api_key)
+
+    @property
+    def client(self):
+        """The SDK client, created on first use (keeps the import off startup)."""
+        if self._client is None:
+            self._client = self._build_client()
+        return self._client
+
+    @client.setter
+    def client(self, value):
+        # Tests inject fake clients here instead of talking to a real server.
+        self._client = value
 
     def _resolve_model(self, model: str) -> str:
         """Strip gateway-style prefixes (``google/``, ``models/``) from model ids."""
@@ -276,6 +349,7 @@ class GeminiProvider(LLMProvider):
             elif role == "assistant":
                 contents.append({"role": "model", "parts": [{"text": content}]})
 
+        _genai, types = _import_genai()
         config = types.GenerateContentConfig(
             temperature=options.get("temperature", 0.8),
             top_p=options.get("top_p", 0.9),
