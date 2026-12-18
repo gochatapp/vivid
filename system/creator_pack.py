@@ -84,7 +84,7 @@ here polls GitHub or keeps a local catalog.
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import aiohttp
 import yaml
