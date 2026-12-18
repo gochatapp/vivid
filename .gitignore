@@ -26,6 +26,7 @@ nohup.out
 
 # Runtime chat and story data
 chats_stories/
+settings/bot_assignments.json
 
 # Legacy data locations
 chats/*
