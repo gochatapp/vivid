@@ -77,8 +77,8 @@ This module is a *writer* and nothing else: it publishes records into the
 creator's own gist. Discovery and indexing of published packs belongs to the
 separate ``chatDB`` project (``C:/dev/vivid/chatDB``), whose ``scan_data.py``
 finds creator packs by listing curated creators, reading explicit pack ids and
-optionally searching ``filename:Character`` / ``filename:Story``, so nothing
-here polls GitHub or keeps a local catalog.
+searching ``filename:ROLEPLAYCREATORPACKDATA`` (the manifest written above), so
+nothing here polls GitHub or keeps a local catalog.
 """
 
 import json

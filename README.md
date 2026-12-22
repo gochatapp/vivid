@@ -272,7 +272,7 @@ NOTE: commands documentation (this section) may not be the most up to date. For 
 - `.summary chat [n]` — Unified conversation summary alias (same as `.recap`).
 - `.ask [text]` — Ask a question about the conversation history without affecting context.
 - `.del` — Delete the last user message and vivid's response from memory.
-- `.resend` — Remove the last user message and re-trigger generation.
+- `.resend` / `.retry` — Remove the last user message and re-trigger generation.
 - `.context [n]` — View or set the sliding context window limit (number of messages sent to LLM).
 - `.history [n]` / `.hist [n]` — Show the last `n` messages from the chat history (default 3).
 - `.length [n]` / `.l [n]` — Set target response length (~n words); `.length clear` to reset; `.length` to view current setting.

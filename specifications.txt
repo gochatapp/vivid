@@ -112,11 +112,12 @@ Every LLM prompt is prefixed with a composite System Instruction:
 * .ask (Out of Band):
     - Replaces current system persona with a neutral "Helpful Assistant" instruction.
     - Queries history without appending the question/answer to the session history.
-* .resend:
+* .resend / .retry:
     - Finds last 'user' entry.
     - Removes user prompt and subsequent assistant response from history.
     - Physically deletes the assistant response from the Telegram UI.
     - Re-injects the prompt into handle_message.
+    - `.retry` is a synonym for `.resend`.
 * .clear vs .clean:
     - Both write a timestamped backup first: chats go to `chats/backups/`, stories go to
       `<story>/backups/`. Each backup is a `.txt` transcript plus a `.json` session snapshot.
@@ -213,8 +214,8 @@ Every LLM prompt is prefixed with a composite System Instruction:
   A publish is one read of the pack plus one `PATCH`. Discovering and indexing
   published packs belongs to the separate `chatDB` project
   (`C:/dev/vivid/chatDB/scan_data.py`), which lists curated creators, reads
-  explicit pack ids, optionally searches `filename:Character` / `filename:Story`
-  and reads the records itself (see §12).
+  explicit pack ids, searches `filename:ROLEPLAYCREATORPACKDATA` (the manifest
+  token, see §12) and reads the records itself (see §12).
 * Web API: `POST /api/creator_pack/character`, `POST /api/creator_pack/story`,
   `GET /api/creator_pack/story` (load a record into /story),
   `POST /api/creator_pack/story/install` (install into
@@ -239,15 +240,16 @@ Every LLM prompt is prefixed with a composite System Instruction:
                 (`Ada!local`). Installed copies of published records
                 (`Name!<gist_id>`) and legacy plain stems are NOT local.
     - CURATED   published by a creator in `scan_data.yaml -> tiers.curated_users`.
-    - COMMUNITY published by anyone else (found by the optional search pass).
+    - COMMUNITY published by anyone else (found by the manifest filename search).
   The Character Generator writes into all three; the Browser shows one at a time
   (Curated | Community | Local).
-* Manifest: pychat writes `ROLEPLAYCREATORPACKDATA.md` again (§11), but pack
-  detection stays record based:
+* Manifest: pychat writes `ROLEPLAYCREATORPACKDATA.md` on every publish (§11),
+  but pack detection stays record based:
     - `creator_pack.py` / `config.py` (`CREATOR_PACK_DEFAULTS`) own the manifest
       (`manifest_markdown()`, `manifest_filename`). The `chatDB` scanner
-      (`scan_data.py`, `scan_data.yaml`, `tools/delete_records.py`) was not
-      changed: it keeps treating the manifest as an ignorable non-record file.
+      (`scan_data.py` -> `data_format.manifest_filename`,
+      `tools/delete_records.py`) treats it as a non-record file, but searches
+      for its filename token to discover packs.
     - A gist is a creator pack iff it holds a record file: `record_filenames(files)`
       non-empty. A gist that never passes that test is never inserted into the
       index; a pack that loses its last record is dropped (`prune_gist(...,
@@ -259,11 +261,14 @@ Every LLM prompt is prefixed with a composite System Instruction:
        `GET /users/{login}/gists?per_page=100` and keep gists where
        `record_filenames(files)` is non-empty.
     2. EXPLICIT: `github.creator_gists` ids are scanned as given.
-    3. SEARCH (optional): `filename:Character` / `filename:Story` gist search,
-       gated by `scanner.search_discovery` (default true). It returns false
-       positives (any gist with such a file); the pack test in `sync_gist` drops
-       them again. It is the only way to find packs of users not in
-       `tiers.curated_users`.
+    3. SEARCH: `filename:ROLEPLAYCREATORPACKDATA` gist search (the manifest
+       token, most recently updated first), gated by `scanner.search_discovery`
+       (default true). Only creator packs carry the manifest, so the search
+       returns packs and nothing else (`filename:Character` / `filename:Story`
+       match hundreds of unrelated gists). It is the only way to find packs of
+       users not in `tiers.curated_users`. A hit without a record file (e.g. an
+       emptied pack) is remembered as a reject in `scan_data.sqlite`
+       (`gist_rejects`) and skipped for `scanner.reject_recheck_days` days.
 * Index changes:
     - `manifest_updated_at` is gone from `GistInfo`, the `gists` table/JSON and
       the change check; gist `updated_at` + the filename diff suffice.

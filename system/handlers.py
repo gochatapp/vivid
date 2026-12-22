@@ -296,7 +296,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.ask QUESTION` - Ask about conversation history\n"
         "• `.last [N]` - Show recent messages (3 by default)\n"
         "• `.length [N]` / `.len [N]` / `.l [N]` - Set target response length (~N words); `.length clear` resets\n"
-        "• `.del` - Delete last exchange; `.resend` - Retry last user message\n\n"
+        "• `.del` - Delete last exchange; `.resend` / `.retry` - Retry last user message\n\n"
         "*Settings and status*\n"
         "• `.status` / `.s` - Show current settings\n"
         "• `.verbose` / `.v` - Toggle response details\n"
@@ -307,7 +307,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.voice` / `.voice on|off` - Toggle spoken replies\n"
         "• `.voice [1-10]` - Set speed: `1` = normal, `2` = 1.2x, `9`+ = 1.9x; decimals like `1.5` work\n"
         "• `.nar` / `.narrator` - List voices with numbers, current voice and speed\n"
-        "• `.nar [n|name]` - Select a voice, e.g. `.nar 3` or `.nar sonia`"
+        "• `.nar [n|name]` - Select a voice, e.g. `.nar 3` or `.nar sonia`\n"
+        "• `.voice gen` - Speak the last assistant message as a voice note\n"
     )
     await reply_and_log(update, help_text)
 
@@ -1099,7 +1100,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, inc
         bot.save_active_context_and_status()
 
         # Voice mode: speak the reply after the text has been delivered
-        await send_voice_for_text(update, reply, bot)
+        if not reply or reply.startswith("Error generating response:"):
+            pass  # Skip voice generation for error messages
+        else:
+            await send_voice_for_text(update, reply, bot)
 
         if bot.verbose_mode:
             minutes = int(bot.last_latency // 60)
@@ -1230,6 +1234,9 @@ async def toggle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
             bot.voice_mode = True
         elif arg == "off":
             bot.voice_mode = False
+        elif arg == "gen":
+            await voice_gen_command(update, context)
+            return
         else:
             speed = parse_speed(arg)
             if speed is None:
@@ -1252,6 +1259,49 @@ async def toggle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     bot.save_active_context_and_status()
     await reply_transient(update, context, f"Voice Mode: {'ON 🔊' if bot.voice_mode else 'OFF 🔇'}")
+
+
+async def voice_gen_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Speaks the last assistant message as a voice note.
+
+    Takes the most recent assistant reply from chat_history and synthesizes
+    speech for it using the bot's current voice and speed settings. Works
+    regardless of whether voice mode is enabled.
+    Usage: .voice gen
+    """
+    if update.effective_user.id != get_telegram_user_id():
+        return
+
+    bot = get_bot(context, update)
+
+    # Walk backward to find the most recent assistant message
+    last_assistant = None
+    for i in range(len(bot.chat_history) - 1, -1, -1):
+        if bot.chat_history[i]["role"] == "assistant":
+            last_assistant = bot.chat_history[i]["content"]
+            break
+
+    if not last_assistant:
+        await reply_and_log(update, "❌ No assistant message found to speak.", bot=bot)
+        return
+
+    try:
+        from .tts import synthesize_speech, strip_markdown
+        clean_text = strip_markdown(last_assistant)
+        if not clean_text:
+            await reply_and_log(update, "❌ Nothing speakable in the last message.", bot=bot)
+            return
+        mp3_bytes = await synthesize_speech(
+            clean_text,
+            voice=getattr(bot, "voice_name", None),
+            speed=getattr(bot, "voice_speed", None),
+        )
+        if not mp3_bytes:
+            await reply_and_log(update, "❌ Voice synthesis failed.", bot=bot)
+            return
+        await send_voice_reply(update, mp3_bytes)
+    except Exception as e:
+        await reply_and_log(update, f"❌ Voice generation failed: {e}", bot=bot)
 
 
 async def list_voices(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3118,7 +3168,7 @@ LAZY_COMMAND_MAP = {
     "last": last_command, "length": length_command, "len": length_command, "l": length_command, "ask": ask_command,
     "mode": mode_command, "mo": mode_command,
     "status": status_command, "s": s_command,
-    "resend": resend_last_message, "char": char_command,
+    "resend": resend_last_message, "retry": resend_last_message, "char": char_command,
     "element": element_command, "el": element_command,
     "install": install_command,
     "open": open_command,
@@ -3216,6 +3266,7 @@ def setup_handlers(app: Application):
     app.add_handler(PrefixHandler(".", "status", status_command))
     app.add_handler(PrefixHandler(".", "s", s_command))
     app.add_handler(PrefixHandler(".", "resend", resend_last_message))
+    app.add_handler(PrefixHandler(".", "retry", resend_last_message))
     app.add_handler(PrefixHandler(".", "char", char_command))
     app.add_handler(PrefixHandler(".", "element", element_command))
     app.add_handler(PrefixHandler(".", "el", element_command))

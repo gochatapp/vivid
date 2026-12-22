@@ -1,8 +1,8 @@
 """Tests for the chatDB data scanner: pack test, discovery, tiers, split index.
 
-Covers the manifest-less creator pack (a gist is a pack when it holds a record
-file), the discovery passes (curated allowlist listing, explicit ids and the
-optional search), the curated/community tier split into
+Covers the creator pack test (a gist is a pack when it holds a record file),
+the discovery passes (curated allowlist listing, explicit ids and the manifest
+filename search), the curated/community tier split into
 ``scan_data.json`` + ``scan_data_community.json`` and ``--skip-scan``
 re-partitioning from SQLite. GitHub is replaced by an in-memory fake and every
 output goes to a temporary directory, so nothing here touches the network or
@@ -32,6 +32,7 @@ COMMUNITY_GIST = "c" * 32
 NOT_A_PACK = "d" * 32
 EMPTY_PACK = "e" * 32
 MANIFEST = "ROLEPLAYCREATORPACKDATA.md"
+MANIFEST_TERM = "ROLEPLAYCREATORPACKDATA"   # the manifest filename token
 
 
 def check(name, condition, detail=""):
@@ -183,6 +184,7 @@ def write_config(tmp: Path, curated=("curatedgal",), search=False) -> Path:
         '  character_prefix: "Character_"\n'
         '  story_prefix: "Story_"\n'
         '  record_extension: ".md"\n'
+        '  manifest_filename: "ROLEPLAYCREATORPACKDATA.md"\n'
         "database:\n"
         '  sqlite_file: "scan_data.sqlite"\n'
         '  json_file: "scan_data.json"\n'
@@ -212,7 +214,7 @@ def seed_fake(fake: FakeGitHub) -> None:
             "Character_Nyx.md": character_markdown(
                 "Nyx", "A pilot who talks to dead ships.",
                 tags=("SFW", "sci-fi"), occupation="Smuggler"),
-            # A legacy manifest left over in an old pack is not a record.
+            # The pack manifest is not a record.
             MANIFEST: "---\ntype: creator_pack\n---\n",
         },
         description="Curated Gal's pack",
@@ -232,7 +234,7 @@ def seed_fake(fake: FakeGitHub) -> None:
     )
     # A user's gist that holds no record file is not a pack.
     fake.add_gist(NOT_A_PACK, "curatedgal", {"notes.md": "just notes"})
-    # A pack whose last record was deleted (only the old manifest is left).
+    # A pack whose last record was deleted (only the manifest is left).
     fake.add_gist(EMPTY_PACK, "curatedgal", {MANIFEST: "---\ntype: creator_pack\n---\n"})
 
 
@@ -252,10 +254,10 @@ def run():
         search_calls.append(term)
         return set(searched.get(term, set())) if page == 1 else set()
 
-    print("\nmanifest-less pack test")
+    print("\npack test: record files make a pack, the manifest does not")
     check("a gist with a record file is a pack",
           bool(sd.record_filenames({"Character_Nyx.md": {}})))
-    check("a legacy manifest alone is not a pack",
+    check("the manifest alone is not a pack",
           sd.record_filenames({MANIFEST: {}}) == set())
     check("story records count as records",
           sd.record_filenames({"Story_X.md": {}}) == {"Story_X.md"})
@@ -441,11 +443,15 @@ def run():
               list(community_doc["gists"]) == [EXPLICIT_GIST],
               str(list(community_doc["gists"])))
 
-        print("\nsearch discovery: community packs found without a list")
+        print("\nsearch discovery: community packs found by the manifest key")
         write_config(tmp, curated=("curatedgal",), search=True)
         point_outputs_at(tmp, config_path)
         check("search_discovery config knob is read",
               sd.SEARCH_DISCOVERY is True, str(sd.SEARCH_DISCOVERY))
+        check("manifest filename is read from config",
+              sd.MANIFEST_FILENAME == MANIFEST, sd.MANIFEST_FILENAME)
+        check("the manifest token is the only search term",
+              sd.search_terms() == [MANIFEST_TERM], str(sd.search_terms()))
 
         class SearchPage:
             """Stub of the gist search HTML endpoint."""
@@ -460,28 +466,30 @@ def run():
 
         page = SearchPage(f'href="/randomuser/{"a" * 32}"')
         sd.search_gists_by_filename = original_search   # the real builder
-        ids = sd.search_gists_by_filename(page, "Character", 2)
+        ids = sd.search_gists_by_filename(page, MANIFEST_TERM, 2)
         sd.search_gists_by_filename = fake_search
         url = page.urls[0] if page.urls else ""
         check("search sorts by most recently updated",
               "s=updated" in url and "o=desc" in url, url)
-        check("search is narrowed to the record extension",
-              "extension%3Amd" in url, url)
+        check("search asks for the manifest filename token",
+              "filename%3A" + MANIFEST_TERM in url, url)
+        check("search does not query a record prefix",
+              "Character" not in url and "Story" not in url, url)
         check("search asks for the requested page", "p=2" in url, url)
         check("search page ids come back lowercased",
               ids == {"a" * 32}, str(ids))
 
-        searched.update({"Character": {COMMUNITY_GIST, NOT_A_PACK},
-                         "Story": set()})
+        searched[MANIFEST_TERM] = {COMMUNITY_GIST, NOT_A_PACK}
         search_calls.clear()
         search_db = sd.DataDB()
         new_gists = sd.discovery_pass(fake, search_db)
-        check("a community pack found by search is a candidate",
+        check("a community pack found by the manifest search is a candidate",
               COMMUNITY_GIST in new_gists, str(sorted(new_gists)))
         check("an unchecked search hit is a candidate too",
               NOT_A_PACK in new_gists, str(sorted(new_gists)))
-        check("both filename terms were searched",
-              {"Character", "Story"} <= set(search_calls), str(search_calls))
+        check("discovery searches the manifest token and nothing else",
+              search_calls and set(search_calls) == {MANIFEST_TERM},
+              str(search_calls))
 
         print("\na search hit without a record file is remembered as a reject")
         sd.sync_gist(fake, NOT_A_PACK, search_db, refresh=True)
@@ -542,8 +550,7 @@ def run():
               " rejects persist")
         junk_gist = "1" * 32
         fake.add_gist(junk_gist, "nobody", {"notes.md": "just notes"})
-        searched.update({"Character": {COMMUNITY_GIST, junk_gist},
-                         "Story": set()})
+        searched[MANIFEST_TERM] = {COMMUNITY_GIST, junk_gist}
         original_session = sd.create_github_session
         sd.create_github_session = lambda: fake
         try:
