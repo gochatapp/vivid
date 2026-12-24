@@ -306,6 +306,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "*Voice (text to speech)*\n"
         "• `.voice` / `.voice on|off` - Toggle spoken replies\n"
         "• `.voice [1-10]` - Set speed: `1` = normal, `2` = 1.2x, `9`+ = 1.9x; decimals like `1.5` work\n"
+        "• `.punct [on|off]` / `.punctuation` - Keep punctuation in spoken text (`off` strips it)\n"
         "• `.nar` / `.narrator` - List voices with numbers, current voice and speed\n"
         "• `.nar [n|name]` - Select a voice, e.g. `.nar 3` or `.nar sonia`\n"
         "• `.voice gen` - Speak the last assistant message as a voice note\n"
@@ -982,6 +983,7 @@ async def send_voice_for_text(update: Update, text: str, bot) -> bool:
             clean_text,
             voice=getattr(bot, "voice_name", None),
             speed=getattr(bot, "voice_speed", None),
+            punct=getattr(bot, "voice_punct", True),
         )
         if not mp3_bytes:
             return False
@@ -1261,6 +1263,39 @@ async def toggle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_transient(update, context, f"Voice Mode: {'ON 🔊' if bot.voice_mode else 'OFF 🔇'}")
 
 
+async def toggle_punct(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Keeps or strips punctuation in spoken replies (`.punct [on|off]`).
+
+    Punctuation stays in the text that reaches text-to-speech when ON, which
+    gives the engine its pauses and intonation. OFF strips it (and emoji) so the
+    voice reads plain words. A bare `.punct` flips the current setting.
+    """
+    if update.effective_user.id != get_telegram_user_id():
+        return
+
+    bot = get_bot(context, update)
+    current = getattr(bot, "voice_punct", True)
+    if not context.args:
+        bot.voice_punct = not current
+    else:
+        arg = context.args[0].lower()
+        if arg == "on":
+            bot.voice_punct = True
+        elif arg == "off":
+            bot.voice_punct = False
+        else:
+            await reply_and_log(
+                update,
+                f"❌ Unknown punctuation setting `{arg}`. Use `.punct on|off`.",
+                bot=bot,
+            )
+            return
+
+    bot.save_active_context_and_status()
+    state = "ON - punctuation kept 🗣️" if bot.voice_punct else "OFF - punctuation stripped 🔇"
+    await reply_transient(update, context, f"Punctuation: {state}")
+
+
 async def voice_gen_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Speaks the last assistant message as a voice note.
 
@@ -1295,6 +1330,7 @@ async def voice_gen_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             clean_text,
             voice=getattr(bot, "voice_name", None),
             speed=getattr(bot, "voice_speed", None),
+            punct=getattr(bot, "voice_punct", True),
         )
         if not mp3_bytes:
             await reply_and_log(update, "❌ Voice synthesis failed.", bot=bot)
@@ -1405,7 +1441,11 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     display_name = format_role_display(bot.current_role)
     persona_display = format_role_display(bot.current_persona) if bot.current_persona else "None"
     if bot.voice_mode:
-        voice_status = f"🎙️ Voice: `{bot.voice_name}` Speed: `{describe_speed(bot.voice_speed)}`"
+        punct_status = "ON" if getattr(bot, "voice_punct", True) else "OFF"
+        voice_status = (
+            f"🎙️ Voice: `{bot.voice_name}` Speed: `{describe_speed(bot.voice_speed)}`"
+            f" Punct: `{punct_status}`"
+        )
     else:
         voice_status = "Voice mode off"
 
@@ -3156,6 +3196,7 @@ LAZY_COMMAND_MAP = {
     "model": model_command, "m": m_command,
     "think": toggle_think, "verbose": toggle_verbose, "v": toggle_verbose,
     "trace": toggle_trace, "voice": toggle_voice, "lazy": toggle_lazy, "lz": toggle_lazy,
+    "punct": toggle_punct, "punctuation": toggle_punct,
     "nar": nar_command, "narrator": narrator_command,
     "rs": role_summary_command, "rolesummary": role_summary_command,
     "summary": summary_command,
@@ -3235,6 +3276,8 @@ def setup_handlers(app: Application):
     app.add_handler(PrefixHandler(".", "verbose", toggle_verbose))
     app.add_handler(PrefixHandler(".", "trace", toggle_trace))
     app.add_handler(PrefixHandler(".", "voice", toggle_voice))
+    app.add_handler(PrefixHandler(".", "punct", toggle_punct))
+    app.add_handler(PrefixHandler(".", "punctuation", toggle_punct))
     app.add_handler(PrefixHandler(".", "nar", nar_command))
     app.add_handler(PrefixHandler(".", "narrator", narrator_command))
     app.add_handler(PrefixHandler(".", "lazy", toggle_lazy))

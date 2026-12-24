@@ -3,7 +3,8 @@ Telegram TTS module for Vivid Chat.
 
 Provides:
 - strip_markdown(text) — strips markdown formatting so TTS reads clean text
-- async synthesize_speech(text, voice=None, speed=None) -> Optional[bytes] — returns MP3 audio bytes
+- strip_punctuation(text) — strips punctuation so TTS reads plain words (`.punct off`)
+- async synthesize_speech(text, voice=None, speed=None, punct=True) -> Optional[bytes] — returns MP3 audio bytes
 
 Text-to-speech is powered by ``edge-tts``, which streams MP3 audio straight from
 Microsoft Edge's online TTS service. No external binaries (ffmpeg, mpv, ...) are
@@ -71,18 +72,47 @@ def strip_markdown(text: str) -> str:
     return text
 
 
+def strip_punctuation(text: str) -> str:
+    """Strip punctuation so TTS reads plain words (used when `.punct` is off).
+
+    Periods, commas, quotes, dashes, ellipses and emoji are removed; the gaps
+    they leave collapse into a single space. Apostrophes inside a word are kept
+    ("don't", "it's", "o'clock") because dropping them makes the engine
+    mispronounce contractions.
+    """
+    if not text:
+        return ""
+
+    # Curly apostrophes behave like the straight one.
+    text = text.replace("\u2019", "'").replace("\u2018", "'")
+
+    # Turn quotes/possessive apostrophes into spaces, keep in-word apostrophes.
+    text = re.sub(r"(?<!\w)'|'(?!\w)", " ", text)
+
+    # Drop every remaining non-word character except whitespace and apostrophes.
+    text = re.sub(r"[^\w\s']", "", text)
+
+    # Tidy the spacing the removed punctuation left behind.
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
 async def synthesize_speech(
     text: str,
     voice: Optional[str] = None,
     speed: Optional[float] = None,
+    punct: bool = True,
 ) -> Optional[bytes]:
     """Convert text to MP3 bytes using Microsoft Edge TTS (edge-tts).
 
     ``voice`` defaults to the catalog default and ``speed`` (a multiplier such
-    as 1.2) defaults to normal 1.0x playback.
+    as 1.2) defaults to normal 1.0x playback. ``punct`` keeps punctuation in the
+    spoken text (natural pauses and intonation); pass ``False`` to strip it.
     Returns MP3 audio bytes, or None if synthesis fails or edge-tts is unavailable.
     """
     clean_text = strip_markdown(text)
+    if not punct:
+        clean_text = strip_punctuation(clean_text)
     if not clean_text:
         return None
 

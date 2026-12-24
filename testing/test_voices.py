@@ -172,6 +172,19 @@ def test_bot_state():
     check("status import restores voice_speed", second.voice_speed == 1.4,
           str(second.voice_speed))
 
+    check("new bot keeps punctuation", first.voice_punct is True, str(first.voice_punct))
+    first.voice_punct = False
+    punct_status = get_bot_status_dict(first)
+    check("status exports voice_punct", punct_status.get("voice_punct") is False,
+          str(punct_status.get("voice_punct")))
+    third = BotInstance("voices-test-c", "token-c")
+    apply_status_dict(third, punct_status)
+    check("status import restores voice_punct", third.voice_punct is False,
+          str(third.voice_punct))
+    check("session metadata carries voice_punct",
+          first.get_session_data()["metadata"].get("voice_punct") is False,
+          str(first.get_session_data()["metadata"].get("voice_punct")))
+
     apply_status_dict(second, {"voice_speed": 9})
     check("imported speed is clamped", second.voice_speed == voices_mod.MAX_SPEED,
           str(second.voice_speed))
@@ -308,7 +321,145 @@ def test_handlers():
         check("`.voice on` enables", bot.voice_mode is True)
 
 
+def test_punct_toggle():
+    print("\n.punct on|off punctuation switch")
+
+    check("strip_punctuation removes sentence punctuation",
+          tts_mod.strip_punctuation("Hello, world! How are you?")
+          == "Hello world How are you",
+          tts_mod.strip_punctuation("Hello, world! How are you?"))
+    check("strip_punctuation keeps in-word apostrophes",
+          tts_mod.strip_punctuation("Don't go - it's late.")
+          == "Don't go it's late",
+          tts_mod.strip_punctuation("Don't go - it's late."))
+    check("strip_punctuation drops curly quotes, ellipsis and emoji",
+          tts_mod.strip_punctuation("\u201cWait\u2026\u201d she said \U0001f642")
+          == "Wait she said",
+          tts_mod.strip_punctuation("\u201cWait\u2026\u201d she said \U0001f642"))
+    check("strip_punctuation on empty text", tts_mod.strip_punctuation("") == "")
+
+    captured = {}
+
+    class FakeCommunicate:
+        def __init__(self, text, voice, **kwargs):
+            captured["text"] = text
+
+        async def stream(self):
+            yield {"type": "audio", "data": b"mp3-bytes"}
+
+    fake_edge = types.SimpleNamespace(Communicate=FakeCommunicate)
+    with mock.patch.object(tts_mod, "edge_tts", fake_edge), \
+            mock.patch.object(tts_mod, "HAS_EDGE_TTS", True):
+        asyncio.run(tts_mod.synthesize_speech("Hi, there!", punct=True))
+        check("`.punct on` keeps punctuation in speech text",
+              captured.get("text") == "Hi, there!", str(captured.get("text")))
+        asyncio.run(tts_mod.synthesize_speech("Hi, there!", punct=False))
+        check("`.punct off` strips punctuation from speech text",
+              captured.get("text") == "Hi there", str(captured.get("text")))
+
+    bot = types.SimpleNamespace(
+        name="voices-bot",
+        voice_name="en-US-AvaNeural",
+        voice_mode=True,
+        voice_speed=1.0,
+        voice_punct=True,
+        chat_history=[{"role": "assistant", "content": "Hi, there! *waves*"}],
+        saves=0,
+    )
+    bot.save_active_context_and_status = lambda: setattr(bot, "saves", bot.saves + 1)
+
+    replies = []
+    transients = []
+
+    async def fake_reply_and_log(update, text, is_command=True, bot=None):
+        replies.append(text)
+
+    async def fake_reply_transient(update, context, text, delay=5):
+        transients.append(text)
+
+    update = types.SimpleNamespace(
+        effective_user=types.SimpleNamespace(id=42),
+        message=types.SimpleNamespace(text=".punct", message_id=1),
+    )
+
+    def ctx(args):
+        return types.SimpleNamespace(args=args)
+
+    with mock.patch.object(handlers_mod, "get_bot", return_value=bot), \
+            mock.patch.object(handlers_mod, "get_telegram_user_id", return_value=42), \
+            mock.patch.object(handlers_mod, "reply_and_log", fake_reply_and_log), \
+            mock.patch.object(handlers_mod, "reply_transient", fake_reply_transient):
+        before = bot.saves
+        asyncio.run(handlers_mod.toggle_punct(update, ctx(["off"])))
+        check("`.punct off` strips punctuation", bot.voice_punct is False,
+              str(bot.voice_punct))
+        check("punctuation change is persisted", bot.saves == before + 1, str(bot.saves))
+        check("off confirmation mentions stripped", "stripped" in transients[-1],
+              str(transients[-1:]))
+
+        asyncio.run(handlers_mod.toggle_punct(update, ctx(["on"])))
+        check("`.punct on` keeps punctuation", bot.voice_punct is True,
+              str(bot.voice_punct))
+        check("on confirmation mentions kept", "kept" in transients[-1],
+              str(transients[-1:]))
+
+        asyncio.run(handlers_mod.toggle_punct(update, ctx([])))
+        check("bare `.punct` toggles off", bot.voice_punct is False, str(bot.voice_punct))
+        asyncio.run(handlers_mod.toggle_punct(update, ctx([])))
+        check("bare `.punct` toggles back on", bot.voice_punct is True, str(bot.voice_punct))
+
+        asyncio.run(handlers_mod.toggle_punct(update, ctx(["maybe"])))
+        check("rejects `.punct maybe`",
+              "Unknown punctuation setting" in replies[-1], replies[-1])
+        check("rejected value keeps setting", bot.voice_punct is True, str(bot.voice_punct))
+
+        check("`.punct` maps to toggle_punct",
+              handlers_mod.LAZY_COMMAND_MAP.get("punct") is handlers_mod.toggle_punct)
+        check("`.punctuation` maps to toggle_punct",
+              handlers_mod.LAZY_COMMAND_MAP.get("punctuation") is handlers_mod.toggle_punct)
+
+        registered = set()
+
+        class FakeApp:
+            def add_handler(self, handler, *args, **kwargs):
+                for command in getattr(handler, "commands", ()) or ():
+                    registered.add(str(command).lstrip(".").lower())
+
+        handlers_mod.setup_handlers(FakeApp())
+        check("`.punct` is registered", "punct" in registered, str(sorted(registered)))
+        check("`.punctuation` is registered", "punctuation" in registered,
+              str(sorted(registered)))
+
+        calls = []
+
+        async def fake_synthesize(text, voice=None, speed=None, punct=None):
+            calls.append({"text": text, "voice": voice, "speed": speed, "punct": punct})
+            return b"ID3mp3"
+
+        async def fake_send_voice(update, mp3_bytes):
+            return None
+
+        with mock.patch("system.tts.synthesize_speech", fake_synthesize), \
+                mock.patch.object(handlers_mod, "send_voice_reply", fake_send_voice):
+            bot.voice_punct = True
+            sent = asyncio.run(
+                handlers_mod.send_voice_for_text(None, "Hi, there!", bot)
+            )
+            check("voice reply sent with punctuation on", sent is True, str(sent))
+            check("send_voice_for_text passes punct True",
+                  calls[-1]["punct"] is True, str(calls[-1]))
+
+            bot.voice_punct = False
+            asyncio.run(handlers_mod.send_voice_for_text(None, "Hi, there!", bot))
+            check("send_voice_for_text passes punct False",
+                  calls[-1]["punct"] is False, str(calls[-1]))
+            check("punctuation text reaches synthesis unchanged by handlers",
+                  calls[-1]["text"] == "Hi, there!", str(calls[-1]))
+
+
 def test_speed_mapping():
+    print("\n.voice speed mapping")
+
     print("\n.voice speed mapping")
 
     expected = {
@@ -448,6 +599,7 @@ def main():
     test_bot_state()
     test_handlers()
     test_speed_mapping()
+    test_punct_toggle()
     test_tts_rate()
     test_tts_without_ffmpeg()
     test_voice_reply()

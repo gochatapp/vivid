@@ -119,6 +119,7 @@ def get_bot_status_dict(bot: 'BotInstance') -> Dict[str, Any]:
         "voice_mode": bot.voice_mode,
                 "voice_name": bot.voice_name,
         "voice_speed": bot.voice_speed,
+        "voice_punct": getattr(bot, "voice_punct", True),
         "smut_intensity": bot.smut_intensity,
         "total_messages_sent": bot.total_messages_sent,
     }
@@ -182,6 +183,8 @@ def apply_status_dict(bot: 'BotInstance', data: Dict[str, Any]):
         bot.voice_name = str(data["voice_name"])
     if "voice_speed" in data:
         bot.voice_speed = clamp_speed(data["voice_speed"])
+    if "voice_punct" in data:
+        bot.voice_punct = bool(data["voice_punct"])
 
 
 class BotInstance:
@@ -207,6 +210,7 @@ class BotInstance:
         self.voice_mode = False
         self.voice_name = default_voice_name()
         self.voice_speed = DEFAULT_SPEED
+        self.voice_punct = True
         self.story_backstory = ""
         self.response_length: Optional[int] = None
         self.last_latency = 0.0
@@ -691,7 +695,8 @@ class BotInstance:
                 "trace_mode": self.trace_mode,
                 "voice_mode": self.voice_mode,
                 "voice_name": self.voice_name,
-                "voice_speed": self.voice_speed
+                "voice_speed": self.voice_speed,
+                "voice_punct": self.voice_punct
             },
             "history": self.chat_history
         }
@@ -739,6 +744,7 @@ class BotInstance:
                     self.voice_name = meta.get("voice_name", self.voice_name)
                     if "voice_speed" in meta:
                         self.voice_speed = clamp_speed(meta["voice_speed"])
+                    self.voice_punct = bool(meta.get("voice_punct", self.voice_punct))
                     if "num_ctx" in meta:
                         self.generation_options["num_ctx"] = clamp_context_tokens(meta["num_ctx"])
                 else:

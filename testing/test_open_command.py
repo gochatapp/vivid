@@ -52,7 +52,7 @@ def check(name, condition, detail=""):
 
 
 def make_bot(history=None, mode="chat", role="Mara_Reyes", voice_mode=False,
-             voice_name="en-US-AvaNeural", voice_speed=1.0):
+             voice_name="en-US-AvaNeural", voice_speed=1.0, voice_punct=True):
     """Minimal BotInstance stand-in with the persistence calls stubbed out."""
     bot = types.SimpleNamespace()
     bot.name = "TestBot"
@@ -72,6 +72,7 @@ def make_bot(history=None, mode="chat", role="Mara_Reyes", voice_mode=False,
     bot.voice_mode = voice_mode
     bot.voice_name = voice_name
     bot.voice_speed = voice_speed
+    bot.voice_punct = voice_punct
     bot.current_provider = "none"
     bot.current_model = "none"
     bot.last_latency = 0.0
@@ -292,8 +293,8 @@ def run_open_voice(bot, scene=SCENE, mp3=b"ID3opening-scene",
     async def fake_reply_transient(update, context, text, delay=5):
         notices.append(text)
 
-    async def fake_synthesize(text, voice=None, speed=None):
-        synth_calls.append({"text": text, "voice": voice, "speed": speed})
+    async def fake_synthesize(text, voice=None, speed=None, punct=None):
+        synth_calls.append({"text": text, "voice": voice, "speed": speed, "punct": punct})
         if synth_error is not None:
             raise synth_error
         return mp3
@@ -332,10 +333,25 @@ def test_open_speaks_the_scene_when_voice_mode_is_on():
           synth_calls and synth_calls[0]["text"]
           == "Rain hammers the diner window as Mara slides into the booth.",
           str(synth_calls))
+    check("punctuation is kept by default",
+          synth_calls and synth_calls[0]["punct"] is True, str(synth_calls))
     check("voice note was sent to Telegram", voice_calls == [b"ID3opening-scene"],
           str(voice_calls))
     check("scene still stored as an assistant turn",
           bot.chat_history[-1].get("content") == marked_scene, str(bot.chat_history))
+
+
+def test_open_honours_punct_off():
+    print("\n.open passes the punctuation flag through when `.punct off` is set")
+    bot = make_bot(voice_mode=True, voice_punct=False)
+
+    notices, voice_calls, synth_calls = run_open_voice(bot)
+
+    check("speech was synthesized once", len(synth_calls) == 1, str(synth_calls))
+    check("synthesis was told to strip punctuation",
+          synth_calls and synth_calls[0]["punct"] is False, str(synth_calls))
+    check("voice note was still sent", voice_calls == [b"ID3opening-scene"],
+          str(voice_calls))
 
 
 def test_open_stays_silent_when_voice_mode_is_off():
@@ -385,6 +401,7 @@ def main():
     test_repeat_open_does_not_duplicate()
     test_open_guards()
     test_open_speaks_the_scene_when_voice_mode_is_on()
+    test_open_honours_punct_off()
     test_open_stays_silent_when_voice_mode_is_off()
     test_open_survives_tts_failures()
 
