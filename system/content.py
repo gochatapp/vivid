@@ -96,6 +96,62 @@ def build_persona_block(content: str, persona_name: str) -> str:
     )
 
 
+# A role sheet written by the Character Generator carries its own rating
+# fields ("Content Rating:", "Scene Intensity:", "Adult Age Rule:"). These are
+# the same values contentRatingTag() in web/character_gen.html turns into the
+# store's SFW/NSFW/Mature/18+ tags. The chat listing is binary, so Mature and
+# 18+ fold into NSFW, matching NSFW_RATING_TAGS in web/app.js.
+ROLE_NSFW_CONTENT_RATINGS = {"explicit adult", "graphic adult"}
+ROLE_SFW_CONTENT_RATINGS = {"suggestive"}
+ROLE_NSFW_SCENE_INTENSITIES = {"explicit", "graphic"}
+ROLE_SFW_SCENE_INTENSITIES = {"romantic", "suggestive"}
+ROLE_ADULT_AGE_RULES = {"18+ only", "21+ only"}
+ROLE_RATING_FIELDS = ("content rating", "scene intensity", "adult age rule")
+
+
+def role_rating_from_content(content: str) -> str:
+    """Returns "SFW" or "NSFW" from a role sheet's own rating record fields.
+
+    Content Rating wins when present, then Scene Intensity, then the Adult Age
+    Rule - the same precedence as the Character Generator. A sheet with no
+    rating fields counts as SFW, matching the store browser where an untagged
+    card is SFW.
+    """
+    fields = {}
+    for line in (content or "").splitlines():
+        label, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key = label.strip().casefold()
+        if key in ROLE_RATING_FIELDS:
+            fields[key] = value.strip().casefold()
+
+    rating = fields.get("content rating", "")
+    if rating in ROLE_NSFW_CONTENT_RATINGS:
+        return "NSFW"
+    if rating in ROLE_SFW_CONTENT_RATINGS:
+        return "SFW"
+    intensity = fields.get("scene intensity", "")
+    if intensity in ROLE_NSFW_SCENE_INTENSITIES:
+        return "NSFW"
+    if intensity in ROLE_SFW_SCENE_INTENSITIES:
+        return "SFW"
+    if fields.get("adult age rule", "") in ROLE_ADULT_AGE_RULES:
+        return "NSFW"
+    return "SFW"
+
+
+def get_role_rating(role_file: Optional[Path]) -> str:
+    """Returns "SFW"/"NSFW" for a role definition file (SFW when unreadable)."""
+    if role_file is None:
+        return "SFW"
+    try:
+        content = role_file.read_text(encoding="utf-8")
+    except OSError:
+        return "SFW"
+    return role_rating_from_content(content)
+
+
 def get_role_content(role_name: str, persona_name: str = "") -> str:
     """
     Reads the persona/role definition from a .txt or .md file and wraps it in a

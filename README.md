@@ -222,7 +222,7 @@ NOTE: commands documentation (this section) may not be the most up to date. For 
 - `.help` / `.h` — Displays the help menu.
 
 ### 🎭 Roles
-- `.role` / `.r` — List available role profiles.
+- `.role` / `.r` — List available role profiles, each marked `SFW` or `NSFW` (from the role sheet's `Content Rating` / `Scene Intensity` / `Adult Age Rule` fields; sheets without rating fields count as SFW).
 - `.role [n]` — Switch to a role by index.
 - `.role i` / `.role image` / `.r i` / `.r image` — List all roles with their images. Append `s` or `small` (e.g. `.r i s`) for 250px thumbnails, or `vs` (e.g. `.r i vs`) for 150px thumbnails.
 - `.reload` — Reload the current role's text file from disk (updates the system prompt in history).

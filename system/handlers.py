@@ -52,6 +52,7 @@ from .config import (
 )
 from .content import (
     get_role_content,
+    get_role_rating,
     get_persona_content,
     get_story_characters_dir,
     get_story_elements_dir,
@@ -256,7 +257,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Commands start with a dot. Use the shown arguments where needed.\n\n"
         "*Help and roles*\n"
         "• `.help` / `.h` - Show this command list\n"
-        "• `.role` / `.r` - List roles; `.role N` switches role\n"
+        "• `.role` / `.r` - List roles (each marked SFW or NSFW); `.role N` switches role\n"
         f"• `.role i` / `.role image` / `.r i` / `.r image` - List all roles with their images (add `s`/`small` for {SMALL_IMAGE_MAX_DIM}px, e.g. `.r i s`, or `vs` for {VERY_SMALL_IMAGE_MAX_DIM}px, e.g. `.r i vs`)\n"
         "• `.reload` - Reload current role; `.image` - Show role/persona images (chat) or story/character images (story)\n"
         "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
@@ -487,13 +488,13 @@ async def role_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             is_active = (r_stem == bot.current_role)
             owner = tracker.get_chat_owner(r_stem)
             if is_active:
-                indicator = "✅"
+                indicator = " ✅"
             elif owner and owner != bot.name:
-                indicator = f"🔒 (in use by {owner})"
+                indicator = f" 🔒 (in use by {owner})"
             else:
                 indicator = ""
             display_name = format_role_display(r_stem)
-            text += f"{i+1}. `{display_name}` {indicator}\n"
+            text += f"{i+1}. `{display_name}`{indicator} — {get_role_rating(f)}\n"
         await reply_and_log(update, text, bot=bot)
         return
 
@@ -513,7 +514,7 @@ async def role_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         display_name = format_role_display(bot.current_role)
-        await reply_transient(update, context, f"✅ Switched to `{display_name}`.{backup_note(bot)}")
+        await reply_transient(update, context, f"✅ Switched to `{display_name}` — {get_role_rating(selected_file)}.{backup_note(bot)}")
         await show_role_image(update, context, bot.current_role)
     except:
         await reply_and_log(update, "❌ Use `.role [number]`", bot=bot)
@@ -715,7 +716,7 @@ async def list_roles_with_images(update: Update, context: ContextTypes.DEFAULT_T
     for i, f in enumerate(role_files):
         display_name = format_role_display(f.stem)
         active = "✅ " if f.stem == bot.current_role else ""
-        caption = f"{i+1}. {active}`{display_name}`"
+        caption = f"{i+1}. {active}`{display_name}` — {get_role_rating(f)}"
 
         # Check for image
         image_found = False
@@ -1881,7 +1882,7 @@ async def roles_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         else:
             indicator = ""
         display_name = format_role_display(r_stem)
-        text += f"{i+1}. `{display_name}`{indicator}\n"
+        text += f"{i+1}. `{display_name}`{indicator} — {get_role_rating(f)}\n"
 
     text += "\nUse `.role [number/name]` to switch roles."
     await reply_and_log(update, text, bot=bot)
