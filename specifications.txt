@@ -118,6 +118,7 @@ Every LLM prompt is prefixed with a composite System Instruction:
     - Physically deletes the assistant response from the Telegram UI.
     - Re-injects the prompt into handle_message.
     - `.retry` is a synonym for `.resend`.
+    - Optional `<n>`: `.resend <n>` / `.retry <n>` retries submitting the message to the LLM up to 4 times, waiting `n` seconds between attempts, stopping early on success.
 * .clear vs .clean:
     - Both write a timestamped backup first: chats go to `chats/backups/`, stories go to
       `<story>/backups/`. Each backup is a `.txt` transcript plus a `.json` session snapshot.

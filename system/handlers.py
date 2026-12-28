@@ -296,7 +296,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.ask QUESTION` - Ask about conversation history\n"
         "• `.last [N]` - Show recent messages (3 by default)\n"
         "• `.length [N]` / `.len [N]` / `.l [N]` - Set target response length (~N words); `.length clear` resets\n"
-        "• `.del` - Delete last exchange; `.resend` / `.retry` - Retry last user message\n\n"
+        "• `.del` - Delete last exchange; `.resend <n>` / `.retry <n>` - Retry last user message (up to 4 tries, n seconds apart)\n\n"
         "*Settings and status*\n"
         "• `.status` / `.s` - Show current settings\n"
         "• `.verbose` / `.v` - Toggle response details\n"
@@ -907,11 +907,28 @@ async def resend_last_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     Finds the most recent user message in history, removes it, and
     re-triggers the handle_message flow. Useful if the bot failed or
     if settings were changed.
+
+    Optional argument: `.resend <n>` / `.retry <n>` retries submitting the
+    message to the LLM up to 4 times, waiting `n` seconds between attempts,
+    stopping early on success.
     """
     if update.effective_user.id != get_telegram_user_id():
         return
 
     bot = get_bot(context, update)
+
+    retry_count = 1
+    retry_delay = 0
+    if context.args:
+        try:
+            retry_delay = float(context.args[0])
+            if retry_delay < 0:
+                raise ValueError
+            retry_count = 4
+        except (TypeError, ValueError):
+            await reply_and_log(update, "❌ Usage: `.resend <n>` / `.retry <n>` (n = seconds between retries)", bot=bot)
+            return
+
     if len(bot.chat_history) < 2:
         await reply_and_log(update, "❌ No message history to resend.", bot=bot)
         return
@@ -936,7 +953,8 @@ async def resend_last_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     if last_user_msg:
         bot.save_session("last_session")
         bot.rewrite_log_from_history()
-        await handle_message(update, context, incoming_text=last_user_msg)
+        await handle_message(update, context, incoming_text=last_user_msg,
+                             retry_count=retry_count, retry_delay=retry_delay)
     else:
         await reply_and_log(update, "❌ Could not find a user message to resend.", bot=bot)
 
@@ -998,11 +1016,15 @@ async def send_voice_for_text(update: Update, text: str, bot) -> bool:
         return False
 
 
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, incoming_text=None):
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, incoming_text=None,
+                         retry_count: int = 1, retry_delay: float = 0):
     """
     The primary message handler for LLM interactions.
     Constructs the payload (System Prompt + History Slicing), selects the
     correct provider client, and streams the response back to Telegram.
+
+    retry_count: total number of submission attempts (default 1).
+    retry_delay: seconds to wait between failed attempts.
     """
     if update.effective_user.id != get_telegram_user_id():
         return
@@ -1076,8 +1098,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE, inc
     await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
 
     try:
-        # Use centralized helper
-        reply = await generate_response(api_payload, bot=bot)
+        # Use centralized helper (retry up to retry_count times on LLM failure)
+        reply = None
+        for attempt in range(1, retry_count + 1):
+            reply = await generate_response(api_payload, bot=bot)
+            if not str(reply).startswith("Error generating response:"):
+                break
+            if attempt < retry_count:
+                await asyncio.sleep(retry_delay)
 
         if bot.trace_mode:
             try:
