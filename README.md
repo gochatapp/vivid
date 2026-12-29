@@ -3,7 +3,6 @@
 **Vivid Chat** is a Python-based Telegram chat bot program, vivid is designed for high-flexibility roleplay and conversation management.  
 It works with **local Ollama deployments** and **Ollama-hosted online models**, allowing flexible switching between local and remote inference.
 
----
 
 ## 📋 Prerequisites
 For assistance with the prerequisites below, you can refer to YouTube or consult an AI like Google Gemini or ChatGPT.
@@ -14,7 +13,6 @@ For assistance with the prerequisites below, you can refer to YouTube or consult
 
 *If you are worried that the zip file contains any malicious code, just drag it up to your favorite online chatbot and ask it.*
 
----
 
 ## 🛠️ Installation
 **Tip:** If you encounter errors during installation, ChatGPT and Google Gemini are excellent resources. Simply copy and paste the error message or upload the `system/` package to your preferred AI assistant for quick troubleshooting.
@@ -48,7 +46,6 @@ cd vivid
 ```
 ### (for non developer types or Windows systems) download the zip
 ![App Screenshot](assets/downloadzip.jpg)
----
 extract the zip 
 
 ![App SCreenshot](assets/extractzip.jpg)
@@ -61,29 +58,22 @@ Rename the folder from `vivid-main` to `vivid`. Right-click the folder and selec
 ```bash
 rename vivid-main vivid
 ```
-### 2. Set Up a Virtual Environment (Recommended)
+### 3. Run Vivid (zerver sets up the venv for you)
 
 #### Windows
 ```powershell
-python -m venv venv
-.\venv\Scripts\activate
+zerver.bat
 ```
 
 #### Linux / macOS
+Make the launcher executable (only needs to be done once), then run it:
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+chmod +x zerver.sh
+./zerver.sh
 ```
 
----
 
-### 3. Install Dependencies
-> **Note:** Once the virtual environment is activated, your command prompt (Windows) or terminal (Linux/macOS) should be prefixed with `(venv)`. This indicates that you are working within the isolated virtual environment. See Section 5 for visual examples of how the prompt should look.
 
-```bash
-pip install -r requirements.txt
-```
----
 
 ### 4. Configuration
 Copy the sample configuration file to config.yaml and edit it as follows:
@@ -110,77 +100,39 @@ Update the config.yaml file with the following information:
     - `show_on_provider_list`: (Optional) Whether to show in `.provider` list (default: true)
   - `OLLAMA_NUM_CTX`: Context window size for Ollama (default: 4096)
 
----
 
-### 5. Run/Restart
-Note you must be in the virtual environment `venv`, in order to run the app you should see something like `(venv)` prefixing your command prompt:
+## 🖥️ zerver Launcher Flags
+The `zerver` launcher (`zerver.bat` on Windows, `zerver.sh` on Linux/macOS) automatically sets up the virtual environment, installs/updates dependencies, and starts Vivid Chat.
 
-Examples
-#### linux / macOS
-```
-(venv) user@raspberrypi:~/vivid $
-```
-#### windows
-```
-(venv) PS C:\Dev\vivid>  
-```
+### zerver.sh (Linux / macOS) flags:
 
-If you don't see the `(venv)` prefix, you can activate the virtual environment by typing the commands below to activate it:
-#### Windows
-```powershell dos
-.\venv\Scripts\activate
-```
 
-#### Linux / macOS
+| Flag | Description |
+|------|-------------|
+| `-b, --background` | Run Vivid Chat in the background (logs to `nohup.out`, PID tracked in `.zerver.pid`) |
+| `--stop` | Stop the running Vivid Chat instance |
+| `--status` | Check whether Vivid Chat is running (exits 0 when running, 1 when not) |
+| `-h, --help` | Show the help message |
+
+Any arguments after the flags are passed straight through to the application (`python -m system`).
+
+**Examples:**
 ```bash
-source venv/bin/activate
-```
-to run vivid
-
-```bash
-python -m system
-```
-
-The web setup / config editor runs on **http://localhost:3030/setup** (change the port with the `VIVID_WEB_PORT` environment variable, e.g. `set VIVID_WEB_PORT=8090` on Windows or `VIVID_WEB_PORT=8090 python -m system` on Linux/macOS).
-
-or you can run these wrapper commands that start venv automatically (easier to do this)
-
-#### Windows
-```powershell dos
-zerver.bat
-```
-
-For linux / macOS make sure you make `run_vivid.sh` executable by typing:
-```bash
-chmod +x zerver.sh
-```
-this only has to be done once. If you do not do this you probably get the error
-`-bash: ./run_vivid.sh: Permission denied`
-or something similar
-
-
-#### Linux / macOS
-```bash
-./zerver.sh
-```
-
-To run in the background (logs to `nohup.out`, PID tracked in `.zerver.pid`):
-```bash
-./zerver.sh --background
-```
-
-Check whether it is already running (exits 0 when running, 1 when not):
-```bash
-./zerver.sh --status
-```
-
-Stop a running instance:
-```bash
-./zerver.sh --stop
+./zerver.sh                      # Run in foreground (venv setup automatic)
+./zerver.sh --background         # Run in background, logs to nohup.out
+./zerver.sh --status             # Check if Vivid is already running
+./zerver.sh --stop               # Stop a running Vivid instance
 ```
 
 Running `./zerver.sh` or `./zerver.sh --background` while an instance is already running will report the existing PID instead of starting a duplicate.
----
+
+### zerver.bat (Windows) flags:
+
+`zerver.bat` accepts any additional arguments and passes them straight to the application:
+```powershell
+zerver.bat
+zerver.bat some_system_arg
+```
 
 ## 💾 Session, Context & Status Management
 
@@ -210,7 +162,6 @@ Vivid Chat automatically preserves conversations and bot configuration across re
 ### Crash Recovery or Vivid Restart
 If the app crashes or is restarted, each bot automatically reloads its last session, restoring provider, model, role/story, characters, scenes, and full context.
 
----
 
 ## 🚀 Commands
 
@@ -291,7 +242,6 @@ NOTE: commands documentation (this section) may not be the most up to date. For 
 - `.trace [on/off]` — Toggle 'Trace Mode' to write LLM payloads to the context folder.
 - `.lazy` / `.lz` — Toggle Lazy Mode.
 
----
 
 ## 📂 Project Structure
 
@@ -308,7 +258,6 @@ VividChat/
 └── README.md
 ```
 
----
 
 ## 📝 License
 

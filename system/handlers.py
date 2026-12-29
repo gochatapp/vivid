@@ -847,8 +847,12 @@ async def image_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await show_role_image(update, context, bot.current_role)
+    display_name = format_role_display(bot.current_role)
+    await reply_and_log(update, f"🎭 Role: `{display_name}`", bot=bot)
     if bot.current_persona:
         await show_persona_image(update, context, bot.current_persona)
+        persona_display = format_role_display(bot.current_persona)
+        await reply_and_log(update, f"👤 Persona: `{persona_display}`", bot=bot)
 
 
 async def clear_actions(update: Update, context: ContextTypes.DEFAULT_TYPE):

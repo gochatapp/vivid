@@ -132,14 +132,20 @@ def main():
         msg, logs = run_image(bot, stories_dir, roles_dir, personas_dir)
         check("role image sent as photo", len(msg.photos) == 2, msg.photos)
         check("no videos in chat mode", not msg.videos, msg.videos)
-        check("no error message when both images exist", not logs, logs)
+        check("role name logged", any("🎭 Role: `Role One`" in line for line in logs), logs)
+        check("persona name logged",
+              any("👤 Persona: `My Persona`" in line for line in logs), logs)
+        check("no error message when both images exist",
+              not any("No image" in line for line in logs), logs)
 
         bot = FakeBot(mode="chat", role="Role_One", persona="")
         msg, logs = run_image(bot, stories_dir, roles_dir, personas_dir)
         check("role image sent without persona", len(msg.photos) == 1, msg.photos)
+        check("role name logged", any("🎭 Role: `Role One`" in line for line in logs), logs)
 
         bot = FakeBot(mode="chat", role="Role_One", persona="Missing_Persona")
         msg, logs = run_image(bot, stories_dir, roles_dir, personas_dir)
+        check("role name logged", any("🎭 Role: `Role One`" in line for line in logs), logs)
         check("missing persona image reported",
               any("No image found for persona" in line for line in logs), logs)
 
