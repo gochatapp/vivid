@@ -180,6 +180,7 @@ NOTE: commands documentation (this section) may not be the most up to date. For 
 - `.image` — Show images for the current mode: the role image plus the persona image in chat mode, or the story cover plus character images in story mode.
 - `.rs [n]` / `.rolesummary [n]` — Summarize the current role profile using a prompt template from `roles_recap.json`.
 - `.summary r [n]` / `.summary role [n]` — Unified role summary alias (same as `.rs`).
+- `.summary char [n]` — Summarize the characters in the active story (story mode) or the current role and persona (chat mode), using a prompt template from `characters_recap.json`.
 - `.bio r [n/name]` / `.bio role [n/name]` — Open the gist record for a role (current role if omitted) in the browser and Telegram. Requires the `r`/`role` type parameter so it looks at roles.
 
 ### 👤 Personas (user identity)

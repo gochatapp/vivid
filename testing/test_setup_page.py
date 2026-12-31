@@ -3,9 +3,9 @@ Smoke test for the /setup page styling.
 
 Only issues GET requests (no /api/config POST), so it never starts bots or
 touches the real config. It verifies the page still serves, still references
-/static/setup.js, and uses the shared Vivid design (sticky blurred header, #161f2e
-cards with rounded-2xl corners, indigo gradient primary button, #0b1017 input
-wells, indigo focus ring) instead of the old blue palette.
+/static/setup.js, and uses the shared Vivid design (sticky blurred header, #1e1e1e
+cards with rounded-2xl corners, red gradient primary button, #0f0f0f input
+wells, red focus ring) instead of the old blue palette.
 
 Run:  python testing/test_setup_page.py
 """
@@ -48,18 +48,20 @@ async def run():
         check("references /static/setup.js", "/static/setup.js" in body)
         check("has the ImgBB key field", 'id="imgbb_api_key"' in body)
 
-        # Shared Vivid design tokens drive the page.
-        check("gradient primary button", "from-indigo-600" in body)
-        check("card surface", "bg-[#161f2e]" in body)
+        # Shared Vivid design tokens drive the page (neutral grey + red accent).
+        check("gradient primary button", "from-[#ed414a]" in body)
+        check("card surface", "bg-[#1e1e1e]" in body)
         check("card radius", "rounded-2xl" in body)
-        check("indigo hover/accent", "#6366f1" in body)
-        check("dark input background", "#0b1017" in body)
-        check("page background", "#0b0f17" in body)
+        check("red hover/accent", "#ed414a" in body)
+        check("dark input background", "#0f0f0f" in body)
+        check("page background", "bg-[#0f0f0f]" in body)
         check("header icon", "fa-sliders" in body)
 
-        # Old neutral/blue palette must be gone.
+        # Old neutral/blue/indigo palette must be gone.
         check("old blue button removed", "#4f7cff" not in body)
-        check("old page bg removed", "#111418" not in body)
+        check("old indigo accent removed", "#6366f1" not in body)
+        check("old navy card removed", "#161f2e" not in body)
+        check("old blue slate classes removed", "slate-" not in body)
 
         # setup.js is still served from the static mount.
         resp = await client.get("/static/setup.js")

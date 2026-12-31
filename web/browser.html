@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Character.XI Browser</title>
+<title>PyschoMate Browser</title>
 <!-- Tailwind CSS CDN for modern styling -->
 <script src="https://cdn.tailwindcss.com"></script>
 <!-- FontAwesome for icons -->
@@ -12,21 +12,21 @@
 <style>
   /* Custom scrollbar */
   ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { background: #0f172a; }
-  ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
-  ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  ::-webkit-scrollbar-track { background: #171717; }
+  ::-webkit-scrollbar-thumb { background: #3f3f3f; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #535353; }
 
   /* Input & Control Theme Overrides */
   select, input[type="search"], input[type="text"] {
-    background-color: #0b1017 !important;
-    border: 1px solid #1e293b !important;
-    color: #f1f5f9 !important;
+    background-color: #0f0f0f !important;
+    border: 1px solid #282828 !important;
+    color: #f4f4f4 !important;
     transition: all 0.2s ease;
   }
   select:focus, input[type="search"]:focus, input[type="text"]:focus {
-    border-color: #6366f1 !important;
+    border-color: #ed414a !important;
     outline: none !important;
-    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2) !important;
+    box-shadow: 0 0 0 2px rgba(237, 65, 74, 0.2) !important;
   }
 
   /* Navigation Sidebar Tabs */
@@ -37,7 +37,7 @@
     border-radius: 12px;
     font-size: 13px;
     font-weight: 600;
-    color: #94a3b8;
+    color: #a1a1a1;
     background: transparent;
     border: 1px solid transparent;
     transition: all 0.2s ease;
@@ -47,14 +47,14 @@
     gap: 8px;
   }
   .sideSection .tab:hover {
-    color: #f1f5f9;
-    background: #1e293b/60;
+    color: #f4f4f4;
+    background: rgba(40, 40, 40, 0.6);
   }
   .sideSection .tab.active {
     color: #ffffff;
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.25), rgba(79, 70, 229, 0.15));
-    border-color: rgba(99, 102, 241, 0.4);
-    box-shadow: 0 4px 12px rgba(99, 102, 241, 0.1);
+    background: linear-gradient(135deg, rgba(237, 65, 74, 0.25), rgba(217, 58, 66, 0.15));
+    border-color: rgba(237, 65, 74, 0.4);
+    box-shadow: 0 4px 12px rgba(237, 65, 74, 0.1);
   }
 
   /* Tags & Filters */
@@ -63,7 +63,7 @@
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: #818cf8;
+    color: #ff6269;
     margin-bottom: 8px;
     display: block;
   }
@@ -93,8 +93,8 @@
   }
 
   .card {
-    background: #161f2e;
-    border: 1px solid rgba(30, 41, 59, 0.8);
+    background: #1e1e1e;
+    border: 1px solid rgba(40, 40, 40, 0.8);
     border-radius: 16px;
     overflow: hidden;
     display: flex;
@@ -104,8 +104,8 @@
   }
   .card:hover {
     transform: translateY(-3px);
-    border-color: rgba(99, 102, 241, 0.4);
-    box-shadow: 0 20px 30px -10px rgba(0, 0, 0, 0.5), 0 0 15px rgba(99, 102, 241, 0.1);
+    border-color: rgba(237, 65, 74, 0.4);
+    box-shadow: 0 20px 30px -10px rgba(0, 0, 0, 0.5), 0 0 15px rgba(237, 65, 74, 0.1);
   }
 
   /* Square thumbnail frame. The art is 1:1, so the frame must be 1:1 too: the
@@ -115,7 +115,7 @@
     width: 100%;
     aspect-ratio: 1 / 1;
     height: auto;
-    background: #0b1017;
+    background: #0f0f0f;
     overflow: hidden;
     display: block;
     position: relative;
@@ -157,7 +157,7 @@
   .card .name {
     font-size: 15px;
     font-weight: 700;
-    color: #f8fafc;
+    color: #fafafa;
     line-height: 1.25;
     margin: 0;
   }
@@ -171,7 +171,7 @@
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.02em;
-    color: #a5b4fc;
+    color: #ff9aa0;
     line-height: 1.35;
     margin: 0;
     display: -webkit-box;
@@ -221,9 +221,9 @@
     justify-content: center;
     gap: 5px;
     border-radius: 10px;
-    background: rgba(99, 102, 241, 0.12);
-    border: 1px solid rgba(99, 102, 241, 0.35);
-    color: #c7d2fe;
+    background: rgba(237, 65, 74, 0.12);
+    border: 1px solid rgba(237, 65, 74, 0.35);
+    color: #ffc4c6;
     font-size: 13px;
     line-height: 1;
     cursor: pointer;
@@ -241,14 +241,14 @@
     white-space: nowrap;
   }
   .card .stars-row .copyGistBtn:hover {
-    background: rgba(99, 102, 241, 0.25);
+    background: rgba(237, 65, 74, 0.25);
     color: #ffffff;
   }
   .card .stars-row .copyGistBtn:active {
-    background: rgba(99, 102, 241, 0.4);
+    background: rgba(237, 65, 74, 0.4);
   }
   .card .stars-row .copyGistBtn:focus-visible {
-    outline: 2px solid #818cf8;
+    outline: 2px solid #ff6269;
     outline-offset: 2px;
   }
   .card .stars-row .copyGistBtn.copied {
@@ -259,7 +259,7 @@
 
   .card .desc {
     font-size: 12px;
-    color: #94a3b8;
+    color: #a1a1a1;
     line-height: 1.45;
     /* styles.css sets margin-top:10px and a 3-line min-height on .desc; both
        add dead space above the summary, so the cards drop them and let the
@@ -284,9 +284,9 @@
     font-size: 10px;
     padding: 2px 6px;
     border-radius: 4px;
-    background: #0b1017;
-    border: 1px solid #1e293b;
-    color: #a5b4fc;
+    background: #0f0f0f;
+    border: 1px solid #282828;
+    color: #ff9aa0;
   }
 
   .card .card-actions {
@@ -295,25 +295,25 @@
     gap: 8px;
     margin-top: 6px;
     padding-top: 8px;
-    border-top: 1px solid rgba(30, 41, 59, 0.8);
+    border-top: 1px solid rgba(40, 40, 40, 0.8);
   }
 
   .card .installBtn {
     flex: 1;
     padding: 8px 12px;
     border-radius: 10px;
-    background: linear-gradient(135deg, #4f46e5, #3b82f6);
+    background: linear-gradient(135deg, #d93a42, #ed414a);
     color: #ffffff;
     font-size: 12px;
     font-weight: 600;
     border: none;
     cursor: pointer;
     transition: all 0.2s;
-    box-shadow: 0 4px 12px rgba(79, 70, 229, 0.2);
+    box-shadow: 0 4px 12px rgba(217, 58, 66, 0.2);
   }
   .card .installBtn:hover {
-    background: linear-gradient(135deg, #4338ca, #2563eb);
-    box-shadow: 0 6px 16px rgba(79, 70, 229, 0.3);
+    background: linear-gradient(135deg, #b32f36, #d93a42);
+    box-shadow: 0 6px 16px rgba(217, 58, 66, 0.3);
   }
   .card .installStatus {
     align-self: center;
@@ -328,13 +328,13 @@
   /* Characters install as either a role or a persona. The persona option is the
      secondary action, so it is flat instead of the gradient primary button. */
   .card .installBtnPersona {
-    background: rgba(59, 130, 246, 0.15);
-    color: #93c5fd;
-    border: 1px solid rgba(59, 130, 246, 0.35);
+    background: rgba(237, 65, 74, 0.15);
+    color: #ff9aa0;
+    border: 1px solid rgba(237, 65, 74, 0.35);
     box-shadow: none;
   }
   .card .installBtnPersona:hover {
-    background: rgba(59, 130, 246, 0.28);
+    background: rgba(237, 65, 74, 0.28);
     color: #ffffff;
     box-shadow: none;
   }
@@ -366,24 +366,24 @@
   }
 </style>
 </head>
-<body class="bg-[#0b0f17] text-slate-200 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
+<body class="bg-[#0f0f0f] text-neutral-200 min-h-screen flex flex-col font-sans antialiased selection:bg-[#ed414a] selection:text-white">
 
   <!-- Header Navigation -->
-  <header class="border-b border-slate-800/80 bg-[#0f172a]/80 backdrop-blur sticky top-0 z-50">
+  <header class="border-b border-neutral-800/80 bg-[#171717]/80 backdrop-blur sticky top-0 z-50">
     <div class="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
       <div class="flex items-center gap-3">
-        <button id="menuBtn" aria-label="Open filters" aria-expanded="false" aria-controls="sidebar" class="md:hidden p-2 text-slate-400 hover:text-white rounded-lg bg-slate-800/60 border border-slate-700/60 transition">
+        <button id="menuBtn" aria-label="Open filters" aria-expanded="false" aria-controls="sidebar" class="md:hidden p-2 text-neutral-400 hover:text-white rounded-lg bg-neutral-800/60 border border-neutral-700/60 transition">
           <i class="fa-solid fa-bars text-base"></i>
         </button>
-        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-blue-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-[#ed414a] to-[#ff6269] flex items-center justify-center shadow-lg shadow-[#ed414a]/20">
           <i class="fa-solid fa-compass text-white text-base"></i>
         </div>
         <div>
           <h1 class="text-lg font-bold text-white leading-tight">Browser</h1>
-          <p class="text-xs text-slate-400 hidden sm:block">Explore Characters & Stories</p>
+          <p class="text-xs text-neutral-400 hidden sm:block">Explore Characters & Stories</p>
         </div>
       </div>
-      <a href="/" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-lg transition-all">
+      <a href="/" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-neutral-300 hover:text-white bg-neutral-800/70 hover:bg-neutral-700/80 border border-neutral-700/60 rounded-lg transition-all">
         <i class="fa-solid fa-arrow-left"></i> Home
       </a>
     </div>
@@ -395,7 +395,7 @@
   <div class="layout w-full px-4 sm:px-6 lg:px-8 py-6 flex-1 grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
     
     <!-- Sidebar / Filters (3 Cols) -->
-    <aside id="sidebar" class="md:col-span-2 space-y-4 bg-[#161f2e] border border-slate-800/80 rounded-2xl p-4 shadow-xl">
+    <aside id="sidebar" class="md:col-span-2 space-y-4 bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-4 shadow-xl">
       <!-- Storage Source: Curated | Community | Local -->
       <div class="sideSection space-y-2">
         <label class="sideLabel">Source</label>
@@ -412,7 +412,7 @@
         </nav>
       </div>
 
-      <hr class="border-slate-800/80" />
+      <hr class="border-neutral-800/80" />
 
       <!-- Section Tabs -->
       <nav class="sideSection space-y-1">
@@ -424,7 +424,7 @@
         </button>
       </nav>
 
-      <hr class="border-slate-800/80" />
+      <hr class="border-neutral-800/80" />
 
       <!-- Tag Filtering -->
       <div class="sideSection space-y-2">
@@ -435,12 +435,12 @@
         <div id="tagActive" class="pt-2 flex flex-wrap gap-1"></div>
       </div>
 
-      <hr class="sideDiv border-slate-800/80" />
+      <hr class="sideDiv border-neutral-800/80" />
 
       <!-- Contributors Section -->
       <div class="sideSection space-y-2">
         <h3 class="sideLabel">Contributors</h3>
-        <div id="contribList" class="text-xs text-slate-400 space-y-1"></div>
+        <div id="contribList" class="text-xs text-neutral-400 space-y-1"></div>
       </div>
     </aside>
 
@@ -448,19 +448,19 @@
     <main id="mainCol" class="md:col-span-10 space-y-5">
       
       <!-- Top Search & Sorting Bar -->
-      <div class="browserBar bg-[#161f2e] border border-slate-800/80 rounded-2xl p-4 shadow-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4" id="browserTop">
+      <div class="browserBar bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-4 shadow-xl flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4" id="browserTop">
         <div class="bbLeft flex-1 flex items-center gap-3">
           <div class="relative flex-1">
-            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs"></i>
+            <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-neutral-500 text-xs"></i>
             <input id="searchInput" type="search" placeholder="Search characters and stories..." autocomplete="off" class="w-full rounded-xl pl-9 pr-3 py-2 text-xs" />
           </div>
-          <span id="resultCount" class="text-xs text-slate-400 whitespace-nowrap font-medium"></span>
+          <span id="resultCount" class="text-xs text-neutral-400 whitespace-nowrap font-medium"></span>
         </div>
 
-        <div class="pager text-xs text-slate-400 font-medium" id="pagerTop" hidden></div>
+        <div class="pager text-xs text-neutral-400 font-medium" id="pagerTop" hidden></div>
 
         <div class="bbRight flex items-center gap-2">
-          <label class="sortLabel text-xs text-slate-400 font-medium whitespace-nowrap" for="sortSel">Sort</label>
+          <label class="sortLabel text-xs text-neutral-400 font-medium whitespace-nowrap" for="sortSel">Sort</label>
           <select id="sortSel" title="Sort order" class="rounded-xl px-3 py-1.5 text-xs">
             <option value="sfw-stars-date">SFW/Stars/Date</option>
             <option value="nsfw-stars-date">NSFW/Stars/Date</option>
@@ -481,7 +481,7 @@
       <div id="grid"></div>
 
       <!-- Bottom Pagination -->
-      <div class="pager text-xs text-slate-400 font-medium text-center py-2" id="pagerBottom" hidden></div>
+      <div class="pager text-xs text-neutral-400 font-medium text-center py-2" id="pagerBottom" hidden></div>
     </main>
   </div>
 

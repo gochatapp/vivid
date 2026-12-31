@@ -3,31 +3,31 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Character Generator - Character.XI</title>
+  <title>Character Generator - PyschoMate</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
   <style>
     ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: #0f172a; }
-    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
-    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    ::-webkit-scrollbar-track { background: #171717; }
+    ::-webkit-scrollbar-thumb { background: #3f3f3f; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #535353; }
 
     select, input[type="text"], input[type="number"], input[type="url"], textarea {
-      background-color: #0b1017 !important;
-      border: 1px solid #1e293b !important;
-      color: #f1f5f9 !important;
+      background-color: #0f0f0f !important;
+      border: 1px solid #282828 !important;
+      color: #f4f4f4 !important;
       transition: all 0.2s ease;
     }
     select:focus, input[type="text"]:focus, input[type="number"]:focus, input[type="url"]:focus, textarea:focus {
-      border-color: #6366f1 !important;
+      border-color: #ed414a !important;
       outline: none !important;
-      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.2) !important;
+      box-shadow: 0 0 0 2px rgba(237, 65, 74, 0.2) !important;
     }
     details > summary { list-style: none; outline: none; }
     details > summary::-webkit-details-marker { display: none; }
     details[open] > summary .fa-chevron-down { transform: rotate(180deg); }
-    input[type="checkbox"], input[type="radio"] { accent-color: #818cf8; }
-    .field-label { display: block; margin-bottom: 6px; color: #cbd5e1; font-size: 12px; font-weight: 600; }
+    input[type="checkbox"], input[type="radio"] { accent-color: #ff6269; }
+    .field-label { display: block; margin-bottom: 6px; color: #d3d3d3; font-size: 12px; font-weight: 600; }
     .ai-input-row { display: flex; align-items: center; gap: 8px; }
     .ai-input-row > input, .ai-input-row > textarea { min-width: 0; flex: 1; }
     .ai-field-button {
@@ -49,7 +49,7 @@
     .ai-field-button:focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
     .auto-grow-textarea { resize: none; overflow-y: hidden; }
     #characterOutput { min-height: 180px; resize: none; overflow: hidden; }
-    #imageDropArea.drag-over { border-color: #818cf8; background: rgba(99, 102, 241, 0.1); color: #e0e7ff; }
+    #imageDropArea.drag-over { border-color: #ff6269; background: rgba(237, 65, 74, 0.1); color: #ffe0e1; }
     #imagePreview { max-height: 450px; max-width: 100%; }
     .choice {
       display: inline-flex;
@@ -57,18 +57,18 @@
       gap: 7px;
       min-height: 36px;
       padding: 7px 10px;
-      border: 1px solid rgba(51, 65, 85, 0.8);
+      border: 1px solid rgba(63, 63, 63, 0.8);
       border-radius: 9px;
-      background: rgba(15, 23, 42, 0.45);
-      color: #cbd5e1;
+      background: rgba(23, 23, 23, 0.45);
+      color: #d3d3d3;
       font-size: 12px;
       cursor: pointer;
     }
-    .choice:hover { border-color: rgba(129, 140, 248, 0.65); color: #fff; }
+    .choice:hover { border-color: rgba(255, 98, 105, 0.65); color: #fff; }
     .subsection-title {
       padding-bottom: 8px;
-      border-bottom: 1px solid rgba(51, 65, 85, 0.65);
-      color: #a5b4fc;
+      border-bottom: 1px solid rgba(63, 63, 63, 0.65);
+      color: #ff9aa0;
       font-size: 11px;
       font-weight: 700;
       letter-spacing: 0.08em;
@@ -79,19 +79,19 @@
     }
   </style>
 </head>
-<body class="bg-[#0b0f17] text-slate-200 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
-  <header class="border-b border-slate-800/80 bg-[#0f172a]/80 backdrop-blur sticky top-0 z-50">
+<body class="bg-[#0f0f0f] text-neutral-200 min-h-screen flex flex-col font-sans antialiased selection:bg-[#ed414a] selection:text-white">
+  <header class="border-b border-neutral-800/80 bg-[#171717]/80 backdrop-blur sticky top-0 z-50">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
       <div class="flex items-center gap-3">
-        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-[#ed414a] to-[#ff6269] flex items-center justify-center shadow-lg shadow-[#ed414a]/20">
           <i class="fa-solid fa-wand-magic-sparkles font-bold text-white text-lg" aria-hidden="true"></i>
         </div>
         <div>
           <h1 class="text-lg font-bold text-white leading-tight">Character Generator</h1>
-          <p class="text-xs text-slate-400">Character.XI Role &amp; Persona Builder</p>
+          <p class="text-xs text-neutral-400">PyschoMate Role &amp; Persona Builder</p>
         </div>
       </div>
-      <a href="index.html" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-lg transition-all">
+      <a href="index.html" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-neutral-300 hover:text-white bg-neutral-800/70 hover:bg-neutral-700/80 border border-neutral-700/60 rounded-lg transition-all">
         <i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Home
       </a>
     </div>
@@ -99,87 +99,87 @@
 
   <main class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex-1 w-full">
     <div class="mb-5">
-      <p class="text-sm text-slate-400 leading-relaxed">Build a complete character identity, voice, and relationship arc. Use Generate Character Details to fill Section 3 from your description and selected LLM.</p>
-      <p class="mt-1 text-[11px] text-slate-600">The ✨ buttons beside individual fields remain placeholders for future AI fill actions.</p>
+      <p class="text-sm text-neutral-400 leading-relaxed">Build a complete character identity, voice, and relationship arc. Use Generate Character Details to fill Section 3 from your description and selected LLM.</p>
+      <p class="mt-1 text-[11px] text-neutral-600">The ✨ buttons beside individual fields remain placeholders for future AI fill actions.</p>
     </div>
 
     <div class="space-y-5">
-      <details id="llmConfigurationSection" class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
-        <summary class="text-xs font-bold uppercase tracking-wider text-blue-400 flex items-center gap-2 cursor-pointer select-none">
+      <details id="llmConfigurationSection" class="section-card bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+        <summary class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 cursor-pointer select-none">
           <i class="fa-solid fa-server" aria-hidden="true"></i> 1. LLM Configuration
-          <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+          <i class="fa-solid fa-chevron-down ml-auto text-neutral-500 transition-transform duration-200" aria-hidden="true"></i>
         </summary>
         <div class="pt-3 space-y-3">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="flex flex-col gap-1">
-              <label for="serverSelect" class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">LLM Server</label>
+              <label for="serverSelect" class="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">LLM Server</label>
               <select id="serverSelect" class="w-full rounded-lg px-2.5 py-1.5 text-xs">
                 <option value="">Select a server</option>
               </select>
             </div>
             <div class="flex flex-col gap-1">
-              <label for="modelSelect" class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Model</label>
+              <label for="modelSelect" class="text-[11px] font-semibold text-neutral-400 uppercase tracking-wider">Model</label>
               <select id="modelSelect" class="w-full rounded-lg px-2.5 py-1.5 text-xs">
                 <option value="">Select a model</option>
               </select>
             </div>
           </div>
-          <div class="flex items-center gap-2 pt-2 border-t border-slate-800/50">
-            <button id="readModelsButton" type="button" class="whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-200 bg-slate-700/70 border border-slate-600/70 hover:bg-slate-700 transition" title="Read available models from the selected LLM server">
+          <div class="flex items-center gap-2 pt-2 border-t border-neutral-800/50">
+            <button id="readModelsButton" type="button" class="whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold text-neutral-200 bg-neutral-700/70 border border-neutral-600/70 hover:bg-neutral-700 transition" title="Read available models from the selected LLM server">
               Read models
             </button>
-            <label for="modelFilter" class="whitespace-nowrap text-[11px] text-slate-400 font-medium">Model filter</label>
+            <label for="modelFilter" class="whitespace-nowrap text-[11px] text-neutral-400 font-medium">Model filter</label>
             <input id="modelFilter" type="text" placeholder="e.g. free" class="flex-1 rounded-lg px-2.5 py-1 text-xs" />
-            <span id="modelFilterCount" class="text-[11px] text-slate-500 whitespace-nowrap">No models loaded</span>
+            <span id="modelFilterCount" class="text-[11px] text-neutral-500 whitespace-nowrap">No models loaded</span>
           </div>
-          <p id="llmConfigHint" class="text-[11px] text-slate-500">Choose the server and model to use for character details.</p>
+          <p id="llmConfigHint" class="text-[11px] text-neutral-500">Choose the server and model to use for character details.</p>
         </div>
       </details>
 
       <!-- Edit a Character: one dropdown listing the local Name!local roles and
            personas plus the user's published records. Picking one loads it for
            editing; "— New character —" clears the target. -->
-      <div id="editCharacterBar" class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-4 shadow-xl space-y-2">
-        <label for="editCharacterSelect" class="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center gap-2 select-none">
+      <div id="editCharacterBar" class="section-card bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-4 shadow-xl space-y-2">
+        <label for="editCharacterSelect" class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 select-none">
           <i class="fa-solid fa-folder-open" aria-hidden="true"></i> Edit a Character
         </label>
         <select id="editCharacterSelect" aria-label="Edit a local character or one of your published records" class="w-full rounded-xl px-3 py-2 text-xs">
           <option value="">— New character —</option>
         </select>
-        <p id="editTargetStatus" class="text-[11px] text-slate-500" role="status" aria-live="polite">New character — nothing selected.</p>
+        <p id="editTargetStatus" class="text-[11px] text-neutral-500" role="status" aria-live="polite">New character — nothing selected.</p>
       </div>
 
-      <details open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
-        <summary class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2 cursor-pointer select-none">
-          <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> 2. Character Description <span class="font-normal normal-case tracking-normal text-slate-500">(optional)</span>
-          <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+      <details open class="section-card bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-5 shadow-xl space-y-4">
+        <summary class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 cursor-pointer select-none">
+          <i class="fa-solid fa-pen-to-square" aria-hidden="true"></i> 2. Character Description <span class="font-normal normal-case tracking-normal text-neutral-500">(optional)</span>
+          <i class="fa-solid fa-chevron-down ml-auto text-neutral-500 transition-transform duration-200" aria-hidden="true"></i>
         </summary>
         <div class="pt-3 space-y-3">
           <label for="characterDescription" class="field-label">Starting idea</label>
           <textarea id="characterDescription" rows="5" placeholder="Describe the character, their world, or the kind of story you want to create..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[130px]"></textarea>
           <div class="flex flex-wrap gap-2.5">
-            <button id="generateCharacterDetailsBtn" type="button" class="flex-1 min-w-[150px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-bold text-sm shadow-lg shadow-amber-500/10 transition flex items-center justify-center gap-2" title="Generate Section 3 details with the selected LLM">
+            <button id="generateCharacterDetailsBtn" type="button" class="flex-1 min-w-[150px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950 font-bold text-sm shadow-lg shadow-amber-500/10 transition flex items-center justify-center gap-2" title="Generate Section 3 details with the selected LLM">
               ✨ Generate Character Details
             </button>
-            <button id="clearDescription" type="button" class="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-xs transition flex items-center justify-center gap-1.5">
+            <button id="clearDescription" type="button" class="py-2.5 px-4 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 font-medium text-xs transition flex items-center justify-center gap-1.5">
               <i class="fa-solid fa-trash-can" aria-hidden="true"></i> Clear
             </button>
             <button id="clearAllCharacterFieldsFromDescription" type="button" class="py-2.5 px-4 rounded-xl border border-red-900/70 bg-red-950/40 text-red-200 font-medium text-xs transition hover:bg-red-900/60">
               <i class="fa-solid fa-eraser" aria-hidden="true"></i> Clear All
             </button>
           </div>
-          <div class="space-y-1.5 border-t border-slate-800/60 pt-3">
-            <label for="characterSourceUrl" class="field-label mb-0">Online URL <span class="text-slate-500 font-normal">(optional)</span></label>
-            <p class="text-[11px] leading-relaxed text-slate-500">If you are copying a bot/role from SpicyChat or JanitorAI, paste the URL here so we can avoid duplicates. Leave it blank for characters that you are creating yourself.</p>
+          <div class="space-y-1.5 border-t border-neutral-800/60 pt-3">
+            <label for="characterSourceUrl" class="field-label mb-0">Online URL <span class="text-neutral-500 font-normal">(optional)</span></label>
+            <p class="text-[11px] leading-relaxed text-neutral-500">If you are copying a bot/role from SpicyChat or JanitorAI, paste the URL here so we can avoid duplicates. Leave it blank for characters that you are creating yourself.</p>
             <input id="characterSourceUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://spicychat.ai/chat/... or https://janitorai.com/characters/..." class="w-full rounded-xl px-3 py-2 text-sm" />
           </div>
         </div>
       </details>
 
-      <details id="characterDetailsSection" open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-5">
-        <summary class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2 cursor-pointer select-none">
+      <details id="characterDetailsSection" open class="section-card bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-5 shadow-xl space-y-5">
+        <summary class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 cursor-pointer select-none">
           <i class="fa-solid fa-id-card" aria-hidden="true"></i> 3. Character Details
-          <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+          <i class="fa-solid fa-chevron-down ml-auto text-neutral-500 transition-transform duration-200" aria-hidden="true"></i>
         </summary>
         <div class="pt-3 space-y-7">
           <section class="space-y-4" aria-labelledby="identityHeading">
@@ -244,15 +244,15 @@
                   <label class="choice"><input type="radio" name="heightUnit" value="metric" /> Centimeters</label>
                   <div id="imperialHeight" class="flex items-center gap-2">
                     <input id="heightFeet" type="number" min="0" max="9" placeholder="5" aria-label="Height in feet" class="w-20 rounded-xl px-3 py-2 text-sm" />
-                    <span class="text-xs text-slate-400">ft</span>
+                    <span class="text-xs text-neutral-400">ft</span>
                     <input id="heightInches" type="number" min="0" max="11" placeholder="8" aria-label="Height in inches" class="w-20 rounded-xl px-3 py-2 text-sm" />
-                    <span class="text-xs text-slate-400">in</span>
+                    <span class="text-xs text-neutral-400">in</span>
                   </div>
                   <div id="metricHeight" class="hidden items-center gap-2">
                     <input id="heightCm" type="number" min="0" placeholder="173" aria-label="Height in centimeters" class="w-24 rounded-xl px-3 py-2 text-sm" />
-                    <span class="text-xs text-slate-400">cm</span>
+                    <span class="text-xs text-neutral-400">cm</span>
                   </div>
-                  <span class="text-[11px] text-slate-500">Values convert when you switch units.</span>
+                  <span class="text-[11px] text-neutral-500">Values convert when you switch units.</span>
                 </div>
               </fieldset>
               <div>
@@ -383,7 +383,7 @@
           <section class="space-y-4" aria-labelledby="traitsHeading">
             <h2 id="traitsHeading" class="subsection-title">Character Characteristics</h2>
             <fieldset>
-              <legend class="field-label">Primary Temperament / Vibe <span class="text-slate-500 font-normal">(pick 2–3)</span></legend>
+              <legend class="field-label">Primary Temperament / Vibe <span class="text-neutral-500 font-normal">(pick 2–3)</span></legend>
               <div class="flex flex-wrap gap-2">
                 <label class="choice"><input type="checkbox" name="temperament" value="Sarcastic &amp; teasing" /> Sarcastic &amp; teasing</label>
                 <label class="choice"><input type="checkbox" name="temperament" value="Cold &amp; analytical" /> Cold &amp; analytical</label>
@@ -441,10 +441,10 @@
               </div>
             </div>
           </section>
-          <section class="rounded-xl border border-slate-800/80 bg-slate-900/40 p-4 space-y-3" aria-labelledby="adultControlsHeading">
+          <section class="rounded-xl border border-neutral-800/80 bg-neutral-900/40 p-4 space-y-3" aria-labelledby="adultControlsHeading">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="adultControlsHeading" class="text-xs font-bold uppercase tracking-wider text-pink-300">Adult Character Controls</h2>
-              <span class="text-[11px] text-slate-500">All characters must be adults</span>
+              <h2 id="adultControlsHeading" class="text-xs font-bold uppercase tracking-wider text-[#ff9aa0]">Adult Character Controls</h2>
+              <span class="text-[11px] text-neutral-500">All characters must be adults</span>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
@@ -521,33 +521,33 @@
                 </select>
               </div>
               <div class="sm:col-span-2 lg:col-span-3">
-                <label for="sexualPreferences" class="field-label">Preferences / Kinks <span class="text-slate-500 font-normal">(optional)</span></label>
+                <label for="sexualPreferences" class="field-label">Preferences / Kinks <span class="text-neutral-500 font-normal">(optional)</span></label>
                 <input id="sexualPreferences" type="text" placeholder="e.g. teasing, affectionate, playful dominance" class="w-full rounded-xl px-3 py-2 text-sm" />
               </div>
               <div class="sm:col-span-2 lg:col-span-3">
-                <label for="hardLimits" class="field-label">Hard Limits <span class="text-slate-500 font-normal">(optional)</span></label>
+                <label for="hardLimits" class="field-label">Hard Limits <span class="text-neutral-500 font-normal">(optional)</span></label>
                 <textarea id="hardLimits" rows="2" placeholder="Specific preferences or boundaries for this character..." class="w-full rounded-xl px-3 py-2.5 text-sm"></textarea>
               </div>
             </div>
           </section>
         </div>
-        <div class="border-t border-slate-800/60 pt-4 flex justify-end">
-          <button id="generateCharacterBtn" type="button" class="w-full py-2.5 px-5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-slate-950 font-bold text-sm shadow-lg shadow-emerald-500/10 transition flex items-center justify-center gap-2" title="Generate the character description, tags, and image prompt">
+        <div class="border-t border-neutral-800/60 pt-4 flex justify-end">
+          <button id="generateCharacterBtn" type="button" class="w-full py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#ed414a] to-[#ff6269] text-neutral-950 font-bold text-sm shadow-lg shadow-[#ed414a]/10 transition flex items-center justify-center gap-2" title="Generate the character description, tags, and image prompt">
             ✨ Generate Character
           </button>
         </div>
       </details>
 
-      <details open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
-        <summary class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2 cursor-pointer select-none">
+      <details open class="section-card bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-5 shadow-xl space-y-4">
+        <summary class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 cursor-pointer select-none">
           <i class="fa-solid fa-file-lines" aria-hidden="true"></i> 4. Character Description
-          <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+          <i class="fa-solid fa-chevron-down ml-auto text-neutral-500 transition-transform duration-200" aria-hidden="true"></i>
         </summary>
         <div class="pt-3 space-y-3">
           <div>
             <label for="characterTags" class="field-label">Tags</label>
             <input id="characterTags" type="text" placeholder="e.g. fantasy, adventure, slow burn..." class="w-full rounded-xl px-3 py-2 text-sm" />
-            <p class="mt-1 text-[11px] leading-relaxed text-slate-500">Tag 1 is always the content rating and tag 2 the lead character, both taken from Section 3. The other eight are chosen from Genre (2), Setting (3), Themes (2), and Relationship (1).</p>
+            <p class="mt-1 text-[11px] leading-relaxed text-neutral-500">Tag 1 is always the content rating and tag 2 the lead character, both taken from Section 3. The other eight are chosen from Genre (2), Setting (3), Themes (2), and Relationship (1).</p>
           </div>
           <div>
             <label for="characterSummary" class="field-label">Character Summary (50 words max)</label>
@@ -556,66 +556,66 @@
           <label for="characterOutput" class="field-label">Character Description</label>
           <textarea id="characterOutput" rows="6" placeholder="e.g. Hiding an unpaid debt to a local clan..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed"></textarea>
           <div class="space-y-1.5">
-            <p class="text-[11px] leading-relaxed text-slate-500">The labelled lines above (“Occupation: …”, “Relationship to User: …”) can be read back into Section 3, so a loaded or edited description can refill the form. Lines the form does not recognise are left alone.</p>
-            <button id="fillDetailsFromDescriptionBtn" type="button" class="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium text-sm transition flex items-center justify-center gap-2" title="Read the labelled lines in this description and fill the matching Section 3 fields">
+            <p class="text-[11px] leading-relaxed text-neutral-500">The labelled lines above (“Occupation: …”, “Relationship to User: …”) can be read back into Section 3, so a loaded or edited description can refill the form. Lines the form does not recognise are left alone.</p>
+            <button id="fillDetailsFromDescriptionBtn" type="button" class="w-full sm:w-auto py-2.5 px-4 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 font-medium text-sm transition flex items-center justify-center gap-2" title="Read the labelled lines in this description and fill the matching Section 3 fields">
               <i class="fa-solid fa-arrow-up" aria-hidden="true"></i> Fill Character Details from Description
             </button>
-            <p id="fillDetailsStatus" class="text-[11px] leading-relaxed text-slate-500" role="status" aria-live="polite"></p>
+            <p id="fillDetailsStatus" class="text-[11px] leading-relaxed text-neutral-500" role="status" aria-live="polite"></p>
           </div>
         </div>
       </details>
 
-      <details open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
+      <details open class="section-card bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-5 shadow-xl space-y-4">
         <summary class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-2 cursor-pointer select-none">
           <i class="fa-solid fa-film" aria-hidden="true"></i> 5. Opening Scene
-          <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+          <i class="fa-solid fa-chevron-down ml-auto text-neutral-500 transition-transform duration-200" aria-hidden="true"></i>
         </summary>
         <div class="pt-3 space-y-3">
           <label for="openingScene" class="field-label">Opening Scene</label>
-          <p class="text-xs leading-relaxed text-slate-400">Refer to <code id="openingSceneCharacterReference" class="text-amber-300">{{char}}</code> as the character; “you” and “your” refer to the user. Keep them distinct: the user is not the character. SpicyChat-style <code class="text-amber-300">{{user}}</code> and <code class="text-amber-300">{{char}}</code> placeholders are converted automatically: <code class="text-amber-300">{{user}}</code> becomes “you” and <code class="text-amber-300">{{char}}</code> becomes the character's pronoun (she/her, he/him, they/them) or first name, with subject-verb agreement fixed (“{{user}} just nods” becomes “you just nod”).</p>
+          <p class="text-xs leading-relaxed text-neutral-400">Refer to <code id="openingSceneCharacterReference" class="text-amber-300">{{char}}</code> as the character; “you” and “your” refer to the user. Keep them distinct: the user is not the character. SpicyChat-style <code class="text-amber-300">{{user}}</code> and <code class="text-amber-300">{{char}}</code> placeholders are converted automatically: <code class="text-amber-300">{{user}}</code> becomes “you” and <code class="text-amber-300">{{char}}</code> becomes the character's pronoun (she/her, he/him, they/them) or first name, with subject-verb agreement fixed (“{{user}} just nods” becomes “you just nod”).</p>
           <textarea id="openingScene" rows="6" placeholder="Describe the scene where the character first appears and any interaction with the user..." class="w-full rounded-xl px-3 py-2.5 text-sm leading-relaxed min-h-[150px]"></textarea>
           <div class="flex flex-wrap gap-2">
-            <button type="button" data-enhance-field="openingScene" class="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-bold text-sm shadow-lg shadow-amber-500/10 transition flex items-center justify-center gap-2" title="Enhance or generate the opening scene with the selected LLM">
+            <button type="button" data-enhance-field="openingScene" class="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950 font-bold text-sm shadow-lg shadow-amber-500/10 transition flex items-center justify-center gap-2" title="Enhance or generate the opening scene with the selected LLM">
               <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> AI Enhance
             </button>
-            <button id="resetOpeningSceneBtn" type="button" class="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-sm transition">
+            <button id="resetOpeningSceneBtn" type="button" class="py-2.5 px-4 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 font-medium text-sm transition">
               <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Reset
             </button>
-            <button id="undoOpeningSceneBtn" type="button" disabled class="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium text-sm transition disabled:opacity-40 disabled:cursor-not-allowed" title="Restore the opening scene before the last AI enhancement or reset">
+            <button id="undoOpeningSceneBtn" type="button" disabled class="py-2.5 px-4 rounded-xl bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 font-medium text-sm transition disabled:opacity-40 disabled:cursor-not-allowed" title="Restore the opening scene before the last AI enhancement or reset">
               <i class="fa-solid fa-rotate-left" aria-hidden="true"></i> Undo
             </button>
           </div>
         </div>
       </details>
 
-      <details open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-4">
-        <summary class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2 cursor-pointer select-none">
+      <details open class="section-card bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-5 shadow-xl space-y-4">
+        <summary class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 cursor-pointer select-none">
           <i class="fa-regular fa-image" aria-hidden="true"></i> 6. Image
-          <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+          <i class="fa-solid fa-chevron-down ml-auto text-neutral-500 transition-transform duration-200" aria-hidden="true"></i>
         </summary>
         <div class="pt-3 space-y-4">
-          <div class="rounded-xl border border-slate-800/80 bg-slate-900/40 p-3 text-xs leading-relaxed text-slate-400">
+          <div class="rounded-xl border border-neutral-800/80 bg-neutral-900/40 p-3 text-xs leading-relaxed text-neutral-400">
             Generate an image at
-            <a href="https://perchance.org/ai-text-to-image-generator" target="_blank" rel="noopener" class="text-indigo-400 hover:underline">perchance.org/ai-text-to-image-generator</a>.<br />
-            <strong class="text-slate-300">Set Shape: Square.</strong> Use only these art styles: Painted Anime, Anime, Drawn Anime, Cute Anime, Soft Anime, Vintage Anime, Neon Vintage Anime, or Manga. Using other image styles may result in your Character being rejected.<br />
-            To animate the image, use <a href="https://www.meta.ai/" target="_blank" rel="noopener" class="text-indigo-400 hover:underline">Meta.ai</a>.
+            <a href="https://perchance.org/ai-text-to-image-generator" target="_blank" rel="noopener" class="text-[#ff6269] hover:underline">perchance.org/ai-text-to-image-generator</a>.<br />
+            <strong class="text-neutral-300">Set Shape: Square.</strong> Use only these art styles: Painted Anime, Anime, Drawn Anime, Cute Anime, Soft Anime, Vintage Anime, Neon Vintage Anime, or Manga. Using other image styles may result in your Character being rejected.<br />
+            To animate the image, use <a href="https://www.meta.ai/" target="_blank" rel="noopener" class="text-[#ff6269] hover:underline">Meta.ai</a>.
           </div>
           <div>
             <div class="mb-2 flex items-center justify-between gap-2">
               <label for="imagePrompt" class="field-label mb-0">Perchance Prompt</label>
               <div class="flex flex-wrap items-center gap-2">
-                <button id="regenImagePromptButton" type="button" class="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 border border-amber-300/40 text-xs font-bold transition flex items-center gap-1.5" title="Regenerate the Perchance image prompt with the selected LLM">
+                <button id="regenImagePromptButton" type="button" class="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-orange-500 text-neutral-950 border border-amber-300/40 text-xs font-bold transition flex items-center gap-1.5" title="Regenerate the Perchance image prompt with the selected LLM">
                   <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Regen Image Prompt
                 </button>
-                <button id="copyPerchancePromptButton" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700/60 text-slate-300 text-xs font-medium transition flex items-center gap-1.5" title="Copy the Perchance prompt to the clipboard">
+                <button id="copyPerchancePromptButton" type="button" class="px-2.5 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700/60 text-neutral-300 text-xs font-medium transition flex items-center gap-1.5" title="Copy the Perchance prompt to the clipboard">
                   <i class="fa-regular fa-copy" aria-hidden="true"></i> Copy Perchance Prompt
                 </button>
-                <button id="regenCopyOpenPerchanceButton" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700/60 text-slate-300 text-xs font-medium transition flex items-center gap-1.5" title="Regenerate the prompt, copy it, and open Perchance in a new tab">
+                <button id="regenCopyOpenPerchanceButton" type="button" class="px-2.5 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700/60 text-neutral-300 text-xs font-medium transition flex items-center gap-1.5" title="Regenerate the prompt, copy it, and open Perchance in a new tab">
                   <i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i> Regen + Copy + Open
                 </button>
               </div>
             </div>
-            <fieldset class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+            <fieldset class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-400">
               <legend class="sr-only">Image prompt source</legend>
               <label class="inline-flex items-center gap-1.5">
                 <input id="imagePromptSourceCharacter" type="radio" name="imagePromptSource" value="character_description" checked class="accent-amber-400" />
@@ -631,96 +631,96 @@
               </label>
             </fieldset>
             <textarea id="imagePrompt" rows="3" placeholder="Image prompt appears here..." class="w-full min-h-[90px] rounded-xl px-3 py-2.5 text-xs font-mono leading-relaxed"></textarea>
-            <p id="imagePromptCopyStatus" class="mt-1 text-[11px] text-slate-400" role="status" aria-live="polite"></p>
+            <p id="imagePromptCopyStatus" class="mt-1 text-[11px] text-neutral-400" role="status" aria-live="polite"></p>
           </div>
-          <div class="flex flex-wrap items-center gap-2 border-t border-slate-800/60 pt-4">
+          <div class="flex flex-wrap items-center gap-2 border-t border-neutral-800/60 pt-4">
             <div class="flex flex-wrap items-center gap-2">
-              <button id="uploadImageButton" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition flex items-center gap-1.5">
+              <button id="uploadImageButton" type="button" class="px-3 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-medium transition flex items-center gap-1.5">
                 <i class="fa-solid fa-upload" aria-hidden="true"></i> Upload image
               </button>
               <input id="imageFileInput" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" class="hidden" />
             </div>
             <div class="flex flex-wrap items-center gap-2 sm:ml-auto">
-              <span class="text-[11px] text-slate-400">Still images resized to 450 × 450 px</span>
-              <button id="copyImageButton" type="button" disabled class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed">Copy image</button>
-              <button id="downloadImageButton" type="button" disabled class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed">Download PNG</button>
-              <button id="clearImageButton" type="button" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-medium transition">Clear</button>
+              <span class="text-[11px] text-neutral-400">Still images resized to 450 × 450 px</span>
+              <button id="copyImageButton" type="button" disabled class="px-3 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed">Copy image</button>
+              <button id="downloadImageButton" type="button" disabled class="px-3 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-medium transition disabled:opacity-40 disabled:cursor-not-allowed">Download PNG</button>
+              <button id="clearImageButton" type="button" class="px-3 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-300 text-xs font-medium transition">Clear</button>
             </div>
           </div>
-          <div id="imageDropArea" class="rounded-xl border-2 border-dashed border-slate-700 px-4 py-5 text-center text-xs text-slate-400 transition-colors" role="button" tabindex="0" aria-label="Drop or paste a square image to upload">
+          <div id="imageDropArea" class="rounded-xl border-2 border-dashed border-neutral-700 px-4 py-5 text-center text-xs text-neutral-400 transition-colors" role="button" tabindex="0" aria-label="Drop or paste a square image to upload">
             Drag &amp; drop a square JPG, JPEG, PNG, or WebP here, or press Ctrl+V (⌘V on Mac) anywhere on this page — stills are resized to 450 × 450 automatically. Animated WebP must already be 450 × 450 px and 10 seconds or shorter; files may be up to 5 MB.
           </div>
-          <div id="imagePreviewContainer" class="hidden rounded-xl border border-slate-800 bg-slate-900/40 p-3 text-center">
-            <img id="imagePreview" alt="Resized character portrait preview" class="mx-auto rounded-lg" style="background-image: repeating-conic-gradient(#334155 0% 25%, #1e293b 0% 50%); background-size: 16px 16px;" />
+          <div id="imagePreviewContainer" class="hidden rounded-xl border border-neutral-800 bg-neutral-900/40 p-3 text-center">
+            <img id="imagePreview" alt="Resized character portrait preview" class="mx-auto rounded-lg" style="background-image: repeating-conic-gradient(#3f3f3f 0% 25%, #282828 0% 50%); background-size: 16px 16px;" />
             <div class="mt-2 flex items-center justify-center">
-              <button id="toggleAnimationButton" type="button" class="hidden px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition">
+              <button id="toggleAnimationButton" type="button" class="hidden px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-neutral-700 text-neutral-200 text-xs font-medium transition">
                 <i class="fa-solid fa-play" aria-hidden="true"></i> Play animation
               </button>
             </div>
-            <p id="imageMeta" class="mt-2 text-[11px] text-slate-400"></p>
+            <p id="imageMeta" class="mt-2 text-[11px] text-neutral-400"></p>
           </div>
-          <p id="imageStatus" class="text-xs text-slate-400" role="status" aria-live="polite"></p>
+          <p id="imageStatus" class="text-xs text-neutral-400" role="status" aria-live="polite"></p>
         </div>
       </details>
 
-      <details open class="section-card bg-[#161f2e] border border-slate-800/80 rounded-2xl p-5 shadow-xl space-y-3">
-        <summary class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2 cursor-pointer select-none">
+      <details open class="section-card bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-5 shadow-xl space-y-3">
+        <summary class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 cursor-pointer select-none">
           <i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> 7. Save Character
-          <i class="fa-solid fa-chevron-down ml-auto text-slate-500 transition-transform duration-200" aria-hidden="true"></i>
+          <i class="fa-solid fa-chevron-down ml-auto text-neutral-500 transition-transform duration-200" aria-hidden="true"></i>
         </summary>
         <div class="pt-3 space-y-3">
           <div>
             <label for="characterName" class="field-label">Character Name</label>
             <input id="characterName" type="text" placeholder="Enter a name for this character..." class="w-full rounded-xl px-3 py-2 text-sm" />
-            <p class="mt-1 text-[11px] text-slate-500">Auto-filled from First Name and Last Name. Edit it to use a different save name.</p>
+            <p class="mt-1 text-[11px] text-neutral-500">Auto-filled from First Name and Last Name. Edit it to use a different save name.</p>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <button id="publishLocalBtn" type="button" class="py-2.5 px-4 rounded-xl bg-slate-700 hover:bg-slate-600 border border-slate-600 text-slate-200 font-medium text-sm transition flex items-center justify-center gap-2">
+            <button id="publishLocalBtn" type="button" class="py-2.5 px-4 rounded-xl bg-neutral-700 hover:bg-neutral-600 border border-neutral-600 text-neutral-200 font-medium text-sm transition flex items-center justify-center gap-2">
               <i class="fa-solid fa-hard-drive" aria-hidden="true"></i> Publish Local
             </button>
-            <button id="publishOnlineBtn" type="button" class="py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 border border-indigo-500 text-white font-medium text-sm transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
+            <button id="publishOnlineBtn" type="button" class="py-2.5 px-4 rounded-xl bg-[#d93a42] hover:bg-[#ed414a] border border-[#ed414a] text-white font-medium text-sm transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
               <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> Publish Online
             </button>
-            <button id="publishBothBtn" type="button" class="py-2.5 px-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-600 text-white font-bold text-sm transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
+            <button id="publishBothBtn" type="button" class="py-2.5 px-4 rounded-xl bg-[#b32f36] hover:bg-[#d93a42] border border-[#d93a42] text-white font-bold text-sm transition flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
               <i class="fa-solid fa-hard-drive" aria-hidden="true"></i>
               <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> Publish Online &amp; Local
             </button>
           </div>
-          <p class="text-xs leading-relaxed text-slate-500">Local saves require an uploaded image and are stored on this computer as <code class="text-slate-400">Name!local</code>. Online publishing uploads it to ImgBB before adding the record to your creator Gist; re-editing a loaded record replaces it in place, and re-saving a loaded local character overwrites the same file.</p>
-          <p id="publishStatus" class="text-xs leading-relaxed text-slate-400" role="status" aria-live="polite"></p>
+          <p class="text-xs leading-relaxed text-neutral-500">Local saves require an uploaded image and are stored on this computer as <code class="text-neutral-400">Name!local</code>. Online publishing uploads it to ImgBB before adding the record to your creator Gist; re-editing a loaded record replaces it in place, and re-saving a loaded local character overwrites the same file.</p>
+          <p id="publishStatus" class="text-xs leading-relaxed text-neutral-400" role="status" aria-live="polite"></p>
         </div>
       </details>
     </div>
   </main>
 
-  <div id="publishTypeOverlay" class="fixed inset-0 z-[110] hidden items-center justify-center bg-slate-950/75 p-4" role="dialog" aria-modal="true" aria-labelledby="publishTypeTitle">
-    <div class="w-full max-w-sm rounded-2xl border border-slate-700 bg-[#161f2e] p-5 shadow-2xl">
-      <h2 id="publishTypeTitle" class="text-base font-bold text-slate-100">Save as a Persona or Role?</h2>
-      <p class="mt-2 text-sm leading-relaxed text-slate-400">Choose where this character should be saved on this computer.</p>
+  <div id="publishTypeOverlay" class="fixed inset-0 z-[110] hidden items-center justify-center bg-neutral-950/75 p-4" role="dialog" aria-modal="true" aria-labelledby="publishTypeTitle">
+    <div class="w-full max-w-sm rounded-2xl border border-neutral-700 bg-[#1e1e1e] p-5 shadow-2xl">
+      <h2 id="publishTypeTitle" class="text-base font-bold text-neutral-100">Save as a Persona or Role?</h2>
+      <p class="mt-2 text-sm leading-relaxed text-neutral-400">Choose where this character should be saved on this computer.</p>
       <div class="mt-5 grid grid-cols-2 gap-3">
-        <button type="button" data-publish-type="persona" class="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white">Persona</button>
-        <button type="button" data-publish-type="role" class="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950">Role</button>
+        <button type="button" data-publish-type="persona" class="rounded-xl bg-[#d93a42] hover:bg-[#ed414a] px-4 py-2.5 text-sm font-semibold text-white">Persona</button>
+        <button type="button" data-publish-type="role" class="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2.5 text-sm font-semibold text-neutral-950">Role</button>
       </div>
-      <button type="button" data-publish-type="" class="mt-3 w-full rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-4 py-2 text-sm text-slate-300">Cancel</button>
+      <button type="button" data-publish-type="" class="mt-3 w-full rounded-xl border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 px-4 py-2 text-sm text-neutral-300">Cancel</button>
     </div>
   </div>
 
-  <div id="statusOverlay" class="fixed inset-0 z-[100] hidden items-center justify-center bg-slate-950/75 p-4" role="dialog" aria-modal="true" aria-labelledby="statusTitle" tabindex="-1">
-    <div class="w-full max-w-2xl rounded-2xl border border-slate-700 bg-[#161f2e] p-5 shadow-2xl">
+  <div id="statusOverlay" class="fixed inset-0 z-[100] hidden items-center justify-center bg-neutral-950/75 p-4" role="dialog" aria-modal="true" aria-labelledby="statusTitle" tabindex="-1">
+    <div class="w-full max-w-2xl rounded-2xl border border-neutral-700 bg-[#1e1e1e] p-5 shadow-2xl">
       <div class="flex items-start gap-3">
         <div id="statusSpinner" class="mt-1 text-amber-400" aria-hidden="true">
           <i class="fa-solid fa-circle-notch fa-spin"></i>
         </div>
         <div class="min-w-0 flex-1">
           <h2 id="statusTitle" class="text-sm font-bold text-white">Working</h2>
-          <p id="statusMessage" class="mt-2 max-h-[60vh] overflow-y-auto break-words whitespace-pre-wrap text-sm leading-relaxed text-slate-300" role="status" aria-live="polite"></p>
+          <p id="statusMessage" class="mt-2 max-h-[60vh] overflow-y-auto break-words whitespace-pre-wrap text-sm leading-relaxed text-neutral-300" role="status" aria-live="polite"></p>
         </div>
-        <button id="closeStatus" type="button" class="hidden rounded-lg px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-white" aria-label="Close status">
+        <button id="closeStatus" type="button" class="hidden rounded-lg px-2 py-1 text-neutral-400 hover:bg-neutral-800 hover:text-white" aria-label="Close status">
           <i class="fa-solid fa-xmark" aria-hidden="true"></i>
         </button>
       </div>
       <div class="mt-5 flex justify-end">
-        <button id="statusOkay" type="button" class="hidden rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500">OK</button>
+        <button id="statusOkay" type="button" class="hidden rounded-lg bg-[#d93a42] px-4 py-2 text-sm font-semibold text-white hover:bg-[#ed414a]">OK</button>
       </div>
     </div>
   </div>
@@ -1006,7 +1006,7 @@
     function setImageStatus(message, isError) {
       imageStatus.textContent = message;
       imageStatus.classList.toggle("text-red-400", Boolean(isError));
-      imageStatus.classList.toggle("text-slate-400", !isError);
+      imageStatus.classList.toggle("text-neutral-400", !isError);
     }
 
     function clearCharacterImage() {
@@ -1303,7 +1303,7 @@
       if (!prompt.trim()) {
         imagePromptCopyStatus.textContent = "There is no Perchance prompt to copy yet.";
         imagePromptCopyStatus.classList.add("text-red-400");
-        imagePromptCopyStatus.classList.remove("text-slate-400");
+        imagePromptCopyStatus.classList.remove("text-neutral-400");
         return false;
       }
 
@@ -1319,12 +1319,12 @@
         }
         imagePromptCopyStatus.textContent = "Perchance prompt copied to the clipboard.";
         imagePromptCopyStatus.classList.remove("text-red-400");
-        imagePromptCopyStatus.classList.add("text-slate-400");
+        imagePromptCopyStatus.classList.add("text-neutral-400");
         return true;
       } catch (error) {
         imagePromptCopyStatus.textContent = error.message || "Could not copy the Perchance prompt.";
         imagePromptCopyStatus.classList.add("text-red-400");
-        imagePromptCopyStatus.classList.remove("text-slate-400");
+        imagePromptCopyStatus.classList.remove("text-neutral-400");
         return false;
       }
     }
@@ -2284,18 +2284,18 @@
           openPerchanceLink.href = "https://perchance.org/ai-text-to-image-generator";
           openPerchanceLink.target = "_blank";
           openPerchanceLink.rel = "noopener noreferrer";
-          openPerchanceLink.className = "text-indigo-400 underline";
+          openPerchanceLink.className = "text-[#ff6269] underline";
           openPerchanceLink.textContent = "Open Perchance";
           imagePromptCopyStatus.appendChild(openPerchanceLink);
           imagePromptCopyStatus.classList.add("text-red-400");
-          imagePromptCopyStatus.classList.remove("text-slate-400");
+          imagePromptCopyStatus.classList.remove("text-neutral-400");
           return;
         }
         perchanceTab.opener = null;
       } catch (error) {
         imagePromptCopyStatus.textContent = error.message || "Could not open Perchance.";
         imagePromptCopyStatus.classList.add("text-red-400");
-        imagePromptCopyStatus.classList.remove("text-slate-400");
+        imagePromptCopyStatus.classList.remove("text-neutral-400");
       } finally {
         regenCopyOpenPerchanceButton.disabled = false;
       }
@@ -2998,7 +2998,7 @@
     function setPublishStatus(message, isError) {
       publishStatus.textContent = message;
       publishStatus.classList.toggle("text-red-400", Boolean(isError));
-      publishStatus.classList.toggle("text-slate-400", !isError);
+      publishStatus.classList.toggle("text-neutral-400", !isError);
     }
 
     function finishPublishTypeChoice(type) {

@@ -1,4 +1,4 @@
-/* story_creator.js - Story Creator for Character.XI.
+/* story_creator.js - Story Creator for PyschoMate.
  *
  * Builds a story in the browser and publishes it into the creator's pack gist
  * (see system/creator_pack.py): one Story_<Slug>.md record with a frontmatter

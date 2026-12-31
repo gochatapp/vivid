@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Commands - Character.XI</title>
+<title>Commands - PyschoMate</title>
 <!-- Tailwind CSS CDN for modern styling -->
 <script src="https://cdn.tailwindcss.com"></script>
 <!-- FontAwesome for icons -->
@@ -12,17 +12,17 @@
 <style>
   /* Custom scrollbar */
   ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { background: #0f172a; }
-  ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
-  ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  ::-webkit-scrollbar-track { background: #171717; }
+  ::-webkit-scrollbar-thumb { background: #3f3f3f; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #535353; }
 
   .cmd-section { margin-bottom: 24px; }
   .cmd-section h2 { 
     font-size: 13px; 
-    color: #818cf8; 
+    color: #ff6269; 
     margin: 0 0 12px; 
     padding-bottom: 8px; 
-    border-bottom: 1px solid rgba(30, 41, 59, 0.8); 
+    border-bottom: 1px solid rgba(40, 40, 40, 0.8); 
     text-transform: uppercase; 
     letter-spacing: 0.06em; 
     font-weight: 700;
@@ -30,15 +30,15 @@
     align-items: center;
     gap: 8px;
   }
-  .cmd-list { display: flex; flex-direction: column; gap: 0; background: #161f2e; border: 1px solid rgba(30, 41, 59, 0.8); border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3); }
-  .cmd-item { background: transparent; border: 0; border-bottom: 1px solid rgba(30, 41, 59, 0.6); border-radius: 0; padding: 12px 18px; transition: background 0.15s; }
+  .cmd-list { display: flex; flex-direction: column; gap: 0; background: #1e1e1e; border: 1px solid rgba(40, 40, 40, 0.8); border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3); }
+  .cmd-item { background: transparent; border: 0; border-bottom: 1px solid rgba(40, 40, 40, 0.6); border-radius: 0; padding: 12px 18px; transition: background 0.15s; }
   .cmd-item:last-child { border-bottom: 0; }
-  .cmd-item:hover { background: rgba(30, 41, 59, 0.5); }
-  .cmd-trigger { font-family: ui-monospace, monospace; font-size: 13px; color: #a5b4fc; font-weight: 600; }
-  .cmd-trigger .alias { color: #94a3b8; font-weight: 400; }
-  .cmd-desc { margin: 4px 0 0; font-size: 13px; color: #cbd5e1; line-height: 1.5; }
-  .cmd-synonyms { margin-top: 4px; font-size: 11px; color: #94a3b8; display: flex; flex-wrap: wrap; gap: 6px; }
-  .cmd-synonyms code { background: #0b1017; padding: 2px 6px; border-radius: 4px; font-size: 11px; color: #a5b4fc; border: 1px solid #1e293b; }
+  .cmd-item:hover { background: rgba(40, 40, 40, 0.5); }
+  .cmd-trigger { font-family: ui-monospace, monospace; font-size: 13px; color: #ff9aa0; font-weight: 600; }
+  .cmd-trigger .alias { color: #a1a1a1; font-weight: 400; }
+  .cmd-desc { margin: 4px 0 0; font-size: 13px; color: #d3d3d3; line-height: 1.5; }
+  .cmd-synonyms { margin-top: 4px; font-size: 11px; color: #a1a1a1; display: flex; flex-wrap: wrap; gap: 6px; }
+  .cmd-synonyms code { background: #0f0f0f; padding: 2px 6px; border-radius: 4px; font-size: 11px; color: #ff9aa0; border: 1px solid #282828; }
   @media (max-width: 600px) {
     .cmd-item { padding: 10px 12px; }
     .cmd-trigger { font-size: 12px; }
@@ -46,43 +46,44 @@
   }
 </style>
 </head>
-<body class="bg-[#0b0f17] text-slate-200 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
+<body class="bg-[#0f0f0f] text-neutral-200 min-h-screen flex flex-col font-sans antialiased selection:bg-[#ed414a] selection:text-white">
 
   <!-- Header Navigation -->
-  <header class="border-b border-slate-800/80 bg-[#0f172a]/80 backdrop-blur sticky top-0 z-50">
+  <header class="border-b border-neutral-800/80 bg-[#171717]/80 backdrop-blur sticky top-0 z-50">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
       <div class="flex items-center gap-3">
-        <button id="menuBtn" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar" class="md:hidden p-2 text-slate-400 hover:text-white rounded-lg bg-slate-800/60 border border-slate-700/60 transition">
+        <button id="menuBtn" aria-label="Open menu" aria-expanded="false" aria-controls="sidebar" class="md:hidden p-2 text-neutral-400 hover:text-white rounded-lg bg-neutral-800/60 border border-neutral-700/60 transition">
           <i class="fa-solid fa-bars text-base"></i>
         </button>
-        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-blue-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-[#ed414a] to-[#ff6269] flex items-center justify-center shadow-lg shadow-[#ed414a]/20">
           <i class="fa-solid fa-terminal text-white text-base"></i>
         </div>
         <div>
           <h1 class="text-lg font-bold text-white leading-tight">Commands Reference</h1>
-          <p class="text-xs text-slate-400 hidden sm:block">Character.XI Bot Controls</p>
+          <p class="text-xs text-neutral-400 hidden sm:block">PyschoMate Bot Controls</p>
         </div>
       </div>
-      <a href="index.html" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-lg transition-all">
+      <a href="index.html" class="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-medium text-neutral-300 hover:text-white bg-neutral-800/70 hover:bg-neutral-700/80 border border-neutral-700/60 rounded-lg transition-all">
         <i class="fa-solid fa-arrow-left"></i> Home
       </a>
     </div>
   </header>
 
   <main class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full space-y-6">
-    <div class="bg-[#161f2e] border border-slate-800/80 rounded-2xl p-4 shadow-xl text-sm text-slate-400 leading-relaxed">
-      Commands start with a dot. Use the shown arguments where needed. On Web, prefix with a dot (e.g. <code class="text-indigo-300 bg-[#0b1017] px-1.5 py-0.5 rounded border border-slate-800">.help</code>). In Telegram the dot is required too, unless lazy mode is on (<code class="text-indigo-300 bg-[#0b1017] px-1.5 py-0.5 rounded border border-slate-800">.lazy</code> / <code class="text-indigo-300 bg-[#0b1017] px-1.5 py-0.5 rounded border border-slate-800">.lz</code>).
+    <div class="bg-[#1e1e1e] border border-neutral-800/80 rounded-2xl p-4 shadow-xl text-sm text-neutral-400 leading-relaxed">
+      Commands start with a dot. Use the shown arguments where needed. On Web, prefix with a dot (e.g. <code class="text-[#ff9aa0] bg-[#0f0f0f] px-1.5 py-0.5 rounded border border-neutral-800">.help</code>). In Telegram the dot is required too, unless lazy mode is on (<code class="text-[#ff9aa0] bg-[#0f0f0f] px-1.5 py-0.5 rounded border border-neutral-800">.lazy</code> / <code class="text-[#ff9aa0] bg-[#0f0f0f] px-1.5 py-0.5 rounded border border-neutral-800">.lz</code>).
     </div>
 
     <section class="cmd-section">
       <h2><i class="fa-solid fa-circle-question"></i> Help &amp; Roles</h2>
       <div class="cmd-list">
         <div class="cmd-item"><div class="cmd-trigger">.help <span class="alias">/ .h</span></div><div class="cmd-desc">Show this command list</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.role <span class="alias">/ .r</span></div><div class="cmd-desc">List roles, each marked SFW or NSFW (from the role sheet's content rating); <code class="text-indigo-300">.role N</code> switches role</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.role i <span class="alias">/ .role image / .r i / .r image</span></div><div class="cmd-desc">List all roles with their images (add <code class="text-indigo-300">s</code> or <code class="text-indigo-300">small</code>, e.g. <code class="text-indigo-300">.r i s</code>, for 250px images, or <code class="text-indigo-300">vs</code>, e.g. <code class="text-indigo-300">.r i vs</code>, for 150px)</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.role <span class="alias">/ .r</span></div><div class="cmd-desc">List roles, each marked SFW or NSFW (from the role sheet's content rating); <code class="text-[#ff9aa0]">.role N</code> switches role</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.role i <span class="alias">/ .role image / .r i / .r image</span></div><div class="cmd-desc">List all roles with their images (add <code class="text-[#ff9aa0]">s</code> or <code class="text-[#ff9aa0]">small</code>, e.g. <code class="text-[#ff9aa0]">.r i s</code>, for 250px images, or <code class="text-[#ff9aa0]">vs</code>, e.g. <code class="text-[#ff9aa0]">.r i vs</code>, for 150px)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.reload</div><div class="cmd-desc">Reload the current role</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.image</div><div class="cmd-desc">Show role and persona images (chat) or the story image and character images (story)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.summary r [N] <span class="alias">/ .summary role [N] / .rs [N] / .rolesummary [N]</span></div><div class="cmd-desc">Summarize the current role (optional prompt N)</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.summary char [N]</div><div class="cmd-desc">Summarize the story characters (story mode) or the current role and persona (chat mode); optional prompt N</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.roles</div><div class="cmd-desc">List all available roles (chat mode only)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.bio r|role [N|NAME] <span class="alias">/ .bio p|persona [N|NAME]</span></div><div class="cmd-desc">Open the gist record for a role or persona in the browser (the type parameter picks role vs persona; defaults to the current one)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.open</div><div class="cmd-desc">Load the opening scene for the current role into the conversation (spoken as a voice note when voice mode is on)</div></div>
@@ -93,8 +94,8 @@
     <section class="cmd-section">
       <h2><i class="fa-solid fa-user-shield"></i> Personas (user identity)</h2>
       <div class="cmd-list">
-        <div class="cmd-item"><div class="cmd-trigger">.persona <span class="alias">/ .per</span></div><div class="cmd-desc">List personas; <code class="text-indigo-300">.persona N</code> switches persona</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.persona i <span class="alias">/ .persona image</span></div><div class="cmd-desc">List all personas with their images (add <code class="text-indigo-300">s</code> or <code class="text-indigo-300">small</code>, e.g. <code class="text-indigo-300">.persona i s</code>, for 250px images, or <code class="text-indigo-300">vs</code>, e.g. <code class="text-indigo-300">.persona i vs</code>, for 150px)</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.persona <span class="alias">/ .per</span></div><div class="cmd-desc">List personas; <code class="text-[#ff9aa0]">.persona N</code> switches persona</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.persona i <span class="alias">/ .persona image</span></div><div class="cmd-desc">List all personas with their images (add <code class="text-[#ff9aa0]">s</code> or <code class="text-[#ff9aa0]">small</code>, e.g. <code class="text-[#ff9aa0]">.persona i s</code>, for 250px images, or <code class="text-[#ff9aa0]">vs</code>, e.g. <code class="text-[#ff9aa0]">.persona i vs</code>, for 150px)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.persona clear</div><div class="cmd-desc">Clear the current persona</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.summary per [N] <span class="alias">/ .summary persona [N]</span></div><div class="cmd-desc">Summarize the active user persona (optional prompt N)</div></div>
       </div>
@@ -103,21 +104,21 @@
     <section class="cmd-section">
       <h2><i class="fa-solid fa-brain"></i> Providers &amp; Models</h2>
       <div class="cmd-list">
-        <div class="cmd-item"><div class="cmd-trigger">.provider <span class="alias">/ .p</span></div><div class="cmd-desc">List providers; <code class="text-indigo-300">.provider N</code> switches provider</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.model <span class="alias">/ .m</span></div><div class="cmd-desc">List models; <code class="text-indigo-300">.model N</code> switches model</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.provider <span class="alias">/ .p</span></div><div class="cmd-desc">List providers; <code class="text-[#ff9aa0]">.provider N</code> switches provider</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.model <span class="alias">/ .m</span></div><div class="cmd-desc">List models; <code class="text-[#ff9aa0]">.model N</code> switches model</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.mf [NAME|n|next|prev] <span class="alias">/ .modelsfiltered</span></div><div class="cmd-desc">Filter/select models on any provider</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.think</div><div class="cmd-desc">Toggle think mode</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.context [Nk] <span class="alias">/ .c</span></div><div class="cmd-desc">Show/set the model context window (num_ctx), e.g. <code class="text-indigo-300">16k</code> - minimum <code class="text-indigo-300">8k</code>; the chat history budget is derived from it</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.context [Nk] <span class="alias">/ .c</span></div><div class="cmd-desc">Show/set the model context window (num_ctx), e.g. <code class="text-[#ff9aa0]">16k</code> - minimum <code class="text-[#ff9aa0]">8k</code>; the chat history budget is derived from it</div></div>
       </div>
     </section>
 
     <section class="cmd-section">
       <h2><i class="fa-solid fa-book-bookmark"></i> Stories</h2>
       <div class="cmd-list">
-        <div class="cmd-item"><div class="cmd-trigger">.story select</div><div class="cmd-desc">List stories; <code class="text-indigo-300">.story select NAME|N</code> activates one</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.stories <span class="alias">/ .st</span></div><div class="cmd-desc">List stories (story mode only); <code class="text-indigo-300">.st [N]</code> selects a story</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.story select</div><div class="cmd-desc">List stories; <code class="text-[#ff9aa0]">.story select NAME|N</code> activates one</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.stories <span class="alias">/ .st</span></div><div class="cmd-desc">List stories (story mode only); <code class="text-[#ff9aa0]">.st [N]</code> selects a story</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.stories image <span class="alias">/ .stories i</span></div><div class="cmd-desc">Show story thumbnails</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.char</div><div class="cmd-desc">List characters; <code class="text-indigo-300">.char [N|NAME] [on|off]</code> toggles one</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.char</div><div class="cmd-desc">List characters; <code class="text-[#ff9aa0]">.char [N|NAME] [on|off]</code> toggles one</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.char all off</div><div class="cmd-desc">Deactivate all characters</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.char edit N <span class="alias">/ .char save NAME TEXT</span></div><div class="cmd-desc">Show a character bio, or save one</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.element <span class="alias">/ .el</span></div><div class="cmd-desc">List story elements</div></div>
@@ -138,9 +139,9 @@
         <div class="cmd-item"><div class="cmd-trigger">.recap [N] <span class="alias">/ .summary chat [N]</span></div><div class="cmd-desc">Summarize the last 50 messages, with optional prompt N</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.ask QUESTION</div><div class="cmd-desc">Ask about conversation history</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.last [N]</div><div class="cmd-desc">Show recent messages (3 by default)</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.length [N] <span class="alias">/ .len [N] / .l [N]</span></div><div class="cmd-desc">Set the target response length (~N words); <code class="text-indigo-300">.length clear</code> resets</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.length [N] <span class="alias">/ .len [N] / .l [N]</span></div><div class="cmd-desc">Set the target response length (~N words); <code class="text-[#ff9aa0]">.length clear</code> resets</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.del</div><div class="cmd-desc">Delete the last exchange</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.resend [n] <span class="alias">/ .retry [n]</span></div><div class="cmd-desc">Retry the last user message; with <code class="text-indigo-300">n</code>, retry the LLM up to 4 times, <code class="text-indigo-300">n</code> seconds apart</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.resend [n] <span class="alias">/ .retry [n]</span></div><div class="cmd-desc">Retry the last user message; with <code class="text-[#ff9aa0]">n</code>, retry the LLM up to 4 times, <code class="text-[#ff9aa0]">n</code> seconds apart</div></div>
       </div>
     </section>
 
@@ -151,7 +152,7 @@
         <div class="cmd-item"><div class="cmd-trigger">.verbose <span class="alias">/ .v</span></div><div class="cmd-desc">Toggle response details</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.trace [on|off]</div><div class="cmd-desc">Toggle request tracing</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.lazy <span class="alias">/ .lz</span></div><div class="cmd-desc">Toggle commands without the dot</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.spicy [1-5]</div><div class="cmd-desc">Set the spice level: <code class="text-indigo-300">🌶️</code> / <code class="text-indigo-300">🌶️🌶️</code> / <code class="text-indigo-300">🌶️🌶️🌶️</code> / <code class="text-indigo-300">🌶️🌶️🌶️🌶️</code> / <code class="text-indigo-300">🌶️🌶️🌶️🌶️🌶️</code></div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.spicy [1-5]</div><div class="cmd-desc">Set the spice level: <code class="text-[#ff9aa0]">🌶️</code> / <code class="text-[#ff9aa0]">🌶️🌶️</code> / <code class="text-[#ff9aa0]">🌶️🌶️🌶️</code> / <code class="text-[#ff9aa0]">🌶️🌶️🌶️🌶️</code> / <code class="text-[#ff9aa0]">🌶️🌶️🌶️🌶️🌶️</code></div></div>
       </div>
     </section>
 
@@ -159,10 +160,10 @@
       <h2><i class="fa-solid fa-volume-high"></i> Voice (text to speech)</h2>
       <div class="cmd-list">
         <div class="cmd-item"><div class="cmd-trigger">.voice <span class="alias">/ .voice on|off</span></div><div class="cmd-desc">Toggle spoken replies</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.voice [1-10]</div><div class="cmd-desc">Set speed: <code class="text-indigo-300">1</code> = normal, <code class="text-indigo-300">2</code> = 1.2x, <code class="text-indigo-300">9</code>+ = 1.9x; decimals like <code class="text-indigo-300">1.5</code> work</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.punct [on|off] <span class="alias">/ .punctuation</span></div><div class="cmd-desc">Keep punctuation in spoken text (<code class="text-indigo-300">off</code> strips it, plus emoji, before text-to-speech)</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.voice [1-10]</div><div class="cmd-desc">Set speed: <code class="text-[#ff9aa0]">1</code> = normal, <code class="text-[#ff9aa0]">2</code> = 1.2x, <code class="text-[#ff9aa0]">9</code>+ = 1.9x; decimals like <code class="text-[#ff9aa0]">1.5</code> work</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.punct [on|off] <span class="alias">/ .punctuation</span></div><div class="cmd-desc">Keep punctuation in spoken text (<code class="text-[#ff9aa0]">off</code> strips it, plus emoji, before text-to-speech)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.nar <span class="alias">/ .narrator</span></div><div class="cmd-desc">List voices with numbers, current voice and speed</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.nar [n|name]</div><div class="cmd-desc">Select a voice, e.g. <code class="text-indigo-300">.nar 3</code> or <code class="text-indigo-300">.nar sonia</code></div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.nar [n|name]</div><div class="cmd-desc">Select a voice, e.g. <code class="text-[#ff9aa0]">.nar 3</code> or <code class="text-[#ff9aa0]">.nar sonia</code></div></div>
         <div class="cmd-item"><div class="cmd-trigger">.voice gen</div><div class="cmd-desc">Speak the last assistant message as a voice note</div></div>
       </div>
     </section>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Character.XI Library — Dashboard</title>
+<title>PyschoMate Library — Dashboard</title>
 <!-- Tailwind CSS CDN for modern styling -->
 <script src="https://cdn.tailwindcss.com"></script>
 <!-- FontAwesome for icons -->
@@ -13,16 +13,16 @@
 <style>
   /* Custom scrollbar */
   ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { background: #0f172a; }
-  ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
-  ::-webkit-scrollbar-thumb:hover { background: #475569; }
+  ::-webkit-scrollbar-track { background: #171717; }
+  ::-webkit-scrollbar-thumb { background: #3f3f3f; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #535353; }
 
   /* Home Card Hover & Glassmorphism Styling */
   .homeCard {
     display: flex;
     flex-direction: column;
-    background: #161f2e;
-    border: 1px solid rgba(30, 41, 59, 0.8);
+    background: #1e1e1e;
+    border: 1px solid rgba(40, 40, 40, 0.8);
     border-radius: 16px;
     padding: 22px;
     text-decoration: none;
@@ -32,42 +32,42 @@
   }
   .homeCard:hover {
     transform: translateY(-3px);
-    border-color: rgba(99, 102, 241, 0.5);
-    box-shadow: 0 20px 30px -10px rgba(0, 0, 0, 0.5), 0 0 15px rgba(99, 102, 241, 0.1);
+    border-color: rgba(237, 65, 74, 0.5);
+    box-shadow: 0 20px 30px -10px rgba(0, 0, 0, 0.5), 0 0 15px rgba(237, 65, 74, 0.1);
   }
   .homeCard.disabled { opacity: .6; cursor: default; }
-  .homeCard.disabled:hover { transform: none; border-color: rgba(30, 41, 59, 0.8); box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3); }
+  .homeCard.disabled:hover { transform: none; border-color: rgba(40, 40, 40, 0.8); box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3); }
 
   /* "What's New" — rendered markdown styling */
-  .news { font-size: 13.5px; line-height: 1.7; color: #cbd5e1; }
+  .news { font-size: 13.5px; line-height: 1.7; color: #d3d3d3; }
   .news h1 { font-size: 20px; font-weight: 700; color: #fff; margin: 0 0 12px; }
-  .news h2 { font-size: 16px; font-weight: 700; color: #a5b4fc; margin: 20px 0 10px; padding-bottom: 6px; border-bottom: 1px solid rgba(71, 85, 105, 0.4); }
+  .news h2 { font-size: 16px; font-weight: 700; color: #ff9aa0; margin: 20px 0 10px; padding-bottom: 6px; border-bottom: 1px solid rgba(83, 83, 83, 0.4); }
   .news h2:first-child { margin-top: 0; }
   .news h3 { font-size: 14px; font-weight: 700; color: #fbbf24; margin: 16px 0 8px; }
   .news p { margin: 8px 0; }
   .news ul { list-style: disc; padding-left: 22px; margin: 8px 0; }
   .news li { margin: 5px 0; }
-  .news li::marker { color: #6366f1; }
-  .news strong { color: #e2e8f0; font-weight: 600; }
-  .news em { color: #94a3b8; }
-  .news hr { border: 0; border-top: 1px solid rgba(71, 85, 105, 0.5); margin: 18px 0; }
-  .news a { color: #818cf8; text-decoration: underline; text-underline-offset: 2px; }
-  .news a:hover { color: #a5b4fc; }
-  .news code { background: rgba(30, 41, 59, 0.8); padding: 2px 6px; border-radius: 4px; font-size: 12px; color: #c7d2fe; }
+  .news li::marker { color: #ed414a; }
+  .news strong { color: #e7e7e7; font-weight: 600; }
+  .news em { color: #a1a1a1; }
+  .news hr { border: 0; border-top: 1px solid rgba(83, 83, 83, 0.5); margin: 18px 0; }
+  .news a { color: #ff6269; text-decoration: underline; text-underline-offset: 2px; }
+  .news a:hover { color: #ff9aa0; }
+  .news code { background: rgba(40, 40, 40, 0.8); padding: 2px 6px; border-radius: 4px; font-size: 12px; color: #ffc4c6; }
 </style>
 </head>
-<body class="bg-[#0b0f17] text-slate-200 min-h-screen flex flex-col font-sans antialiased selection:bg-indigo-500 selection:text-white">
+<body class="bg-[#0f0f0f] text-neutral-200 min-h-screen flex flex-col font-sans antialiased selection:bg-[#ed414a] selection:text-white">
 
   <!-- Header Navigation -->
-  <header class="border-b border-slate-800/80 bg-[#0f172a]/80 backdrop-blur sticky top-0 z-50">
+  <header class="border-b border-neutral-800/80 bg-[#171717]/80 backdrop-blur sticky top-0 z-50">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
       <div class="flex items-center gap-3">
-        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-emerald-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+        <div class="h-9 w-9 rounded-xl bg-gradient-to-tr from-[#ed414a] to-[#ff6269] flex items-center justify-center shadow-lg shadow-[#ed414a]/20">
           <i class="fa-solid fa-database text-white text-base"></i>
         </div>
         <div>
-          <h1 class="text-lg font-bold text-white leading-tight">Character.XI Library</h1>
-          <p class="text-xs text-slate-400 hidden sm:block">Character & Story Management Hub</p>
+          <h1 class="text-lg font-bold text-white leading-tight">PyschoMate Library</h1>
+          <p class="text-xs text-neutral-400 hidden sm:block">Character & Story Management Hub</p>
         </div>
       </div>
     </div>
@@ -78,29 +78,29 @@
     
     <!-- Group 1: Setup & Operations -->
     <div class="space-y-4">
-      <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2 px-1">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-[#ed414a] flex items-center gap-2 px-1">
         <i class="fa-solid fa-sliders"></i> System & Chat
       </h3>
       <div id="homeGrid" class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-2">
 
         <a class="homeCard group" href="https://web.telegram.org/" target="_blank" rel="noopener noreferrer">
           <div class="flex items-center justify-between mb-3">
-            <h4 class="text-base font-bold text-white group-hover:text-indigo-300 transition flex items-center gap-2.5">
-              <i class="fa-solid fa-comment-dots text-emerald-400"></i> Character.XI
+            <h4 class="text-base font-bold text-white group-hover:text-[#ff6269] transition flex items-center gap-2.5">
+              <i class="fa-solid fa-comment-dots text-[#ff6269]"></i> PyschoMate
             </h4>
-            <span class="text-[11px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-2.5 py-0.5 rounded-full">/chat</span>
+            <span class="text-[11px] font-mono text-[#ed414a] bg-[#ed414a]/60 border border-[#ed414a]/60 px-2.5 py-0.5 rounded-full">/chat</span>
           </div>
-          <p class="text-xs text-slate-400 leading-relaxed flex-1">Engage in immersive conversations directly with your configured bots, custom roles, and personas.</p>
+          <p class="text-xs text-neutral-400 leading-relaxed flex-1">Engage in immersive conversations directly with your configured bots, custom roles, and personas.</p>
         </a>
 
         <a class="homeCard group" href="/setup">
           <div class="flex items-center justify-between mb-3">
-            <h4 class="text-base font-bold text-white group-hover:text-indigo-300 transition flex items-center gap-2.5">
-              <i class="fa-solid fa-gear text-indigo-400"></i> Character.XI Setup
+            <h4 class="text-base font-bold text-white group-hover:text-[#ff6269] transition flex items-center gap-2.5">
+              <i class="fa-solid fa-gear text-[#ed414a]"></i> PyschoMate Setup
             </h4>
-            <span class="text-[11px] font-mono text-indigo-400 bg-indigo-950/60 border border-indigo-800/60 px-2.5 py-0.5 rounded-full">/setup</span>
+            <span class="text-[11px] font-mono text-[#ed414a] bg-[#ed414a]/60 border border-[#ed414a]/60 px-2.5 py-0.5 rounded-full">/setup</span>
           </div>
-          <p class="text-xs text-slate-400 leading-relaxed flex-1">Configure LLM providers, active bots, API keys, and system parameters directly from your browser.</p>
+          <p class="text-xs text-neutral-400 leading-relaxed flex-1">Configure LLM providers, active bots, API keys, and system parameters directly from your browser.</p>
         </a>
 
       </div>
@@ -108,58 +108,48 @@
 
     <!-- Explore -->
     <div class="space-y-4 pt-2">
-      <h3 class="text-xs font-bold uppercase tracking-wider text-blue-400 flex items-center gap-2 px-1">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 px-1">
         <i class="fa-solid fa-compass"></i> EXPLORE
       </h3>
       <div id="exploreGrid" class="grid gap-4 grid-cols-1">
         
         <a class="homeCard group" href="/browser">
           <div class="flex items-center justify-between mb-3">
-            <h4 class="text-base font-bold text-white group-hover:text-indigo-300 transition flex items-center gap-2.5">
-              <i class="fa-solid fa-store text-blue-400"></i> Browser
+            <h4 class="text-base font-bold text-white group-hover:text-[#ff6269] transition flex items-center gap-2.5">
+              <i class="fa-solid fa-store text-[#ff6269]"></i> Browser
             </h4>
-            <span class="text-[11px] font-mono text-blue-400 bg-blue-950/60 border border-blue-800/60 px-2.5 py-0.5 rounded-full">/browser</span>
+            <span class="text-[11px] font-mono text-[#ff6269] bg-[#3a1114]/60 border border-[#8f262c]/60 px-2.5 py-0.5 rounded-full">/browser</span>
           </div>
-          <p class="text-xs text-slate-400 leading-relaxed flex-1">Filter and install community characters and stories by tag, contributor name, and rating.</p>
+          <p class="text-xs text-neutral-400 leading-relaxed flex-1">Filter and install community characters and stories by tag, contributor name, and rating.</p>
         </a>
       </div>
     </div>
 
     <!-- Creation Tools -->
     <div class="space-y-4 pt-2">
-      <h3 class="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2 px-1">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 px-1">
         <i class="fa-solid fa-wand-magic-sparkles"></i> Creation Tools
       </h3>
       <div id="creationGrid" class="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
 
         <a class="homeCard group" href="/story">
           <div class="flex items-center justify-between mb-3">
-            <h4 class="text-sm font-bold text-white group-hover:text-indigo-300 transition flex items-center gap-2">
-              <i class="fa-solid fa-book-open text-purple-400"></i> Story Creator
+            <h4 class="text-sm font-bold text-white group-hover:text-[#ff6269] transition flex items-center gap-2">
+              <i class="fa-solid fa-book-open text-[#ff6269]"></i> Story Creator
             </h4>
-            <span class="text-[10px] font-mono text-purple-400 bg-purple-950/60 border border-purple-800/60 px-2 py-0.5 rounded-full">/story</span>
+            <span class="text-[10px] font-mono text-[#ff6269] bg-[#3a1114]/60 border border-[#8f262c]/60 px-2 py-0.5 rounded-full">/story</span>
           </div>
-          <p class="text-xs text-slate-400 leading-relaxed flex-1">Build a story with characters, settings and AI-enhanced descriptions, then publish it into your creator Gist as an immutable Story record others can install.</p>
+          <p class="text-xs text-neutral-400 leading-relaxed flex-1">Build a story with characters, settings and AI-enhanced descriptions, then publish it into your creator Gist as an immutable Story record others can install.</p>
         </a>
 
         <a class="homeCard group" href="/character_gen">
           <div class="flex items-center justify-between mb-3">
-            <h4 class="text-sm font-bold text-white group-hover:text-indigo-300 transition flex items-center gap-2">
-              <i class="fa-solid fa-id-card text-violet-400"></i> Character Generator
+            <h4 class="text-sm font-bold text-white group-hover:text-[#ff6269] transition flex items-center gap-2">
+              <i class="fa-solid fa-id-card text-[#ff6269]"></i> Character Generator
             </h4>
-            <span class="text-[10px] font-mono text-violet-400 bg-violet-950/60 border border-violet-800/60 px-2 py-0.5 rounded-full">/character_gen</span>
+            <span class="text-[10px] font-mono text-[#ff6269] bg-[#3a1114]/60 border border-[#8f262c]/60 px-2 py-0.5 rounded-full">/character_gen</span>
           </div>
-          <p class="text-xs text-slate-400 leading-relaxed flex-1">Design a character's identity, traits, description, image prompt, and opening scene.</p>
-        </a>
-
-        <a class="homeCard group" href="/general">
-          <div class="flex items-center justify-between mb-3">
-            <h4 class="text-sm font-bold text-white group-hover:text-indigo-300 transition flex items-center gap-2">
-              <i class="fa-solid fa-comments text-green-400"></i> General Chat
-            </h4>
-            <span class="text-[10px] font-mono text-green-400 bg-green-950/60 border border-green-800/60 px-2 py-0.5 rounded-full">/general</span>
-          </div>
-          <p class="text-xs text-slate-400 leading-relaxed flex-1">Chat with your configured providers and select a provider and model from the chat composer.</p>
+          <p class="text-xs text-neutral-400 leading-relaxed flex-1">Design a character's identity, traits, description, image prompt, and opening scene.</p>
         </a>
 
       </div>
@@ -167,35 +157,35 @@
 
     <!-- Reference -->
     <div class="space-y-4 pt-2">
-      <h3 class="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-2 px-1">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-[#ff6269] flex items-center gap-2 px-1">
         <i class="fa-solid fa-terminal"></i> Reference
       </h3>
       <div id="referenceGrid" class="grid gap-4 grid-cols-1 lg:grid-cols-2">
         <a class="homeCard group" href="/commands">
           <div class="flex items-center justify-between mb-3">
-            <h4 class="text-base font-bold text-white group-hover:text-indigo-300 transition flex items-center gap-2.5">
-              <i class="fa-solid fa-terminal text-amber-400"></i> Commands Reference
+            <h4 class="text-base font-bold text-white group-hover:text-[#ff6269] transition flex items-center gap-2.5">
+              <i class="fa-solid fa-terminal text-[#ff6269]"></i> Commands Reference
             </h4>
-            <span class="text-[11px] font-mono text-amber-400 bg-amber-950/60 border border-amber-800/60 px-2.5 py-0.5 rounded-full">/commands</span>
+            <span class="text-[11px] font-mono text-[#ff6269] bg-[#3a1114]/60 border border-[#8f262c]/60 px-2.5 py-0.5 rounded-full">/commands</span>
           </div>
-          <p class="text-xs text-slate-400 leading-relaxed flex-1">Explore the comprehensive list of bot control commands, syntax guidelines, shortcuts, and synonyms.</p>
+          <p class="text-xs text-neutral-400 leading-relaxed flex-1">Explore the comprehensive list of bot control commands, syntax guidelines, shortcuts, and synonyms.</p>
         </a>
 
       </div>
     </div>
 
     <!-- News / What's New -->
-    <div class="space-y-4 pt-3 border-t border-slate-800/60">
+    <div class="space-y-4 pt-3 border-t border-neutral-800/60">
       <div class="flex items-center justify-between gap-3 px-1">
-        <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-400 flex items-center gap-2">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-[#ed414a] flex items-center gap-2">
           <i class="fa-solid fa-newspaper"></i> What's New
         </h3>
-        <a href="https://gist.github.com/gochatapp/4417e317f348db905d7a697c6b3ac37e" target="_blank" rel="noopener noreferrer" class="text-[11px] text-slate-400 hover:text-indigo-300 transition flex items-center gap-1.5">
+        <a href="https://gist.github.com/gochatapp/4417e317f348db905d7a697c6b3ac37e" target="_blank" rel="noopener noreferrer" class="text-[11px] text-neutral-400 hover:text-[#ff6269] transition flex items-center gap-1.5">
           <i class="fa-brands fa-github"></i> View on GitHub
         </a>
       </div>
       <div id="newsContent" class="news">
-        <p class="text-slate-500 italic text-xs">Loading updates…</p>
+        <p class="text-neutral-500 italic text-xs">Loading updates…</p>
       </div>
     </div>
 
@@ -227,7 +217,7 @@
           }
         }
         el.innerHTML =
-          '<p class="text-slate-500 italic">Unable to load updates right now.</p>';
+          '<p class="text-neutral-500 italic">Unable to load updates right now.</p>';
       }
       loadNews();
     </script>

@@ -96,7 +96,7 @@ async def run():
             assert 'id="imagePromptCopyStatus"' in page_body
             assert "Character Summary (50 words max)" in page_body
             assert 'id="statusOkay"' in page_body
-            assert 'class="w-full max-w-2xl rounded-2xl border border-slate-700 bg-[#161f2e] p-5 shadow-2xl"' in page_body
+            assert 'class="w-full max-w-2xl rounded-2xl border border-neutral-700 bg-[#1e1e1e] p-5 shadow-2xl"' in page_body
             assert 'statusOkayButton.addEventListener("click", hideStatus)' in page_body
             assert "summaryWordLimitExceeded = true" in page_body
             assert "do not cut off mid-sentence" in page_body

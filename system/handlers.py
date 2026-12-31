@@ -61,7 +61,7 @@ from .content import (
     get_scene_content,
     get_opening_scene,
 )
-from .chat_files import get_chat_persona_files, get_chat_role_files
+from .chat_files import find_chat_role_file, get_chat_persona_files, get_chat_role_files
 from .thumbnails import (
     SMALL_IMAGE_MAX_DIM,
     VERY_SMALL_IMAGE_MAX_DIM,
@@ -261,6 +261,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"• `.role i` / `.role image` / `.r i` / `.r image` - List all roles with their images (add `s`/`small` for {SMALL_IMAGE_MAX_DIM}px, e.g. `.r i s`, or `vs` for {VERY_SMALL_IMAGE_MAX_DIM}px, e.g. `.r i vs`)\n"
         "• `.reload` - Reload current role; `.image` - Show role/persona images (chat) or story/character images (story)\n"
         "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
+        "• `.summary char [N]` - Summarize the story characters (story) or the role and persona (chat)\n"
         "• `.roles` - List all available roles (chat mode only)\n"
         "• `.bio r|role [N|NAME]` / `.bio p|persona [N|NAME]` - Open the gist record for a role or persona (defaults to the current one)\n"
         "• `.open` - Load opening scene for current role into the conversation (spoken as a voice note when voice mode is on)\n\n"
@@ -1796,6 +1797,110 @@ async def persona_summary_command(update: Update, context: ContextTypes.DEFAULT_
         await reply_and_log(update, f"❌ Persona summary failed: {e}", bot=bot)
 
 
+async def character_summary_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Generates a summary of the story characters or the chat role and persona.
+
+    Story mode summarizes every character in the active story's ``characters/``
+    folder. Chat mode has no story characters, so the current role and the
+    active persona are summarized together instead.
+
+    Instructions come from ``characters_recap.json``, falling back to
+    ``roles_recap.json`` for older installs that predate the file.
+    """
+    if update.effective_user.id != get_telegram_user_id():
+        return
+
+    bot = get_bot(context, update)
+
+    index = 0
+    if context.args:
+        try:
+            index = int(context.args[0]) - 1
+        except ValueError:
+            await reply_and_log(update, "❌ Usage: `.summary char [n]` where n is a number.", bot=bot)
+            return
+
+    recap_file = SETTINGS_DIR / "characters_recap.json"
+    if not recap_file.exists():
+        recap_file = SETTINGS_DIR / "roles_recap.json"
+    if not recap_file.exists():
+        await reply_and_log(
+            update,
+            f"❌ `characters_recap.json` not found in `{SETTINGS_DIR}`",
+            bot=bot,
+        )
+        return
+
+    try:
+        with open(recap_file, 'r', encoding='utf-8') as f:
+            instructions = json.load(f)
+
+        if not (0 <= index < len(instructions)):
+            await reply_and_log(
+                update,
+                f"❌ Index {index + 1} out of range. (Available: 1-{len(instructions)})",
+                bot=bot,
+            )
+            return
+
+        instruction_text = instructions[index]
+    except json.JSONDecodeError as e:
+        await reply_and_log(update, f"❌ Error parsing `{recap_file.name}`: {e}", bot=bot)
+        return
+
+    blocks: List[str] = []
+    display_names: List[str] = []
+
+    if getattr(bot, "current_mode", "chat") == "story" and getattr(bot, "active_story", ""):
+        chars_dir = get_story_characters_dir(bot.active_story)
+        char_files = sorted(chars_dir.glob("*.txt")) if chars_dir and chars_dir.exists() else []
+        for char_file in char_files:
+            content = get_character_content(char_file.stem, bot.active_story)
+            if content:
+                blocks.append(f"--- CHARACTER: {char_file.stem} ---\n{content}")
+        if not blocks:
+            await reply_and_log(
+                update,
+                f"❌ No characters found for story `{format_story_display(bot.active_story)}`.",
+                bot=bot,
+            )
+            return
+        display_names.append(format_story_display(bot.active_story))
+        content_heading = "STORY CHARACTERS:"
+    else:
+        role_name = getattr(bot, "current_role", "") or ""
+        persona_name = getattr(bot, "current_persona", "") or ""
+        if role_name and find_chat_role_file(role_name, CHAT_ROLES_DIR):
+            content = get_role_content(role_name, persona_name)
+            if content:
+                blocks.append(f"--- ROLE: {format_role_display(role_name)} ---\n{content}")
+                display_names.append(format_role_display(role_name))
+        if persona_name:
+            content = get_persona_content(persona_name)
+            if content:
+                blocks.append(f"--- USER PERSONA: {format_role_display(persona_name)} ---\n{content}")
+                display_names.append(format_role_display(persona_name))
+        if not blocks:
+            await reply_and_log(
+                update,
+                "❌ No role or persona is active to summarize. Use `.role [n]` or `.persona [n]` first.",
+                bot=bot,
+            )
+            return
+        content_heading = "CHAT CHARACTERS:"
+
+    prompt = f"{instruction_text}\n\n{content_heading}\n" + "\n\n".join(blocks)
+
+    await send_typing_action(update, context)
+
+    try:
+        summary = await generate_response([{"role": "user", "content": prompt}], bot=bot)
+        label = " & ".join(display_names)
+        await reply_and_log(update, f"👥 **Character Summary: {label}**\n\n{summary}", bot=bot)
+    except Exception as e:
+        await reply_and_log(update, f"❌ Character summary failed: {e}", bot=bot)
+
+
 async def story_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handles story commands.
     Subcommands:
@@ -2096,6 +2201,7 @@ SUMMARY_USAGE = (
     "📋 **Summary command**\n"
     "• `.summary r [N]` / `.summary role [N]` - Summarize the current role\n"
     "• `.summary per [N]` / `.summary persona [N]` - Summarize the active persona\n"
+    "• `.summary char [N]` - Summarize the story characters (story) or the role and persona (chat)\n"
     "• `.summary chat [N]` - Summarize the current conversation"
 )
 
@@ -2106,6 +2212,7 @@ async def summary_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     Usage:
       .summary r [N] / .summary role [N]      - Role summary
       .summary per [N] / .summary persona [N] - User persona summary
+      .summary char [N]                     - Story characters (story) or role + persona (chat)
       .summary chat [N]                      - Conversation recap
     """
     if update.effective_user.id != get_telegram_user_id():
@@ -2127,6 +2234,9 @@ async def summary_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif target in ("per", "persona"):
         context.args = rest
         await persona_summary_command(update, context)
+    elif target in ("char", "chars", "character", "characters"):
+        context.args = rest
+        await character_summary_command(update, context)
     elif target in ("chat", "conversation"):
         context.args = rest
         await recap_command(update, context)
