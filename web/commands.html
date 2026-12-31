@@ -83,7 +83,7 @@
         <div class="cmd-item"><div class="cmd-trigger">.reload</div><div class="cmd-desc">Reload the current role</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.image</div><div class="cmd-desc">Show role and persona images (chat) or the story image and character images (story)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.summary r [N] <span class="alias">/ .summary role [N] / .rs [N] / .rolesummary [N]</span></div><div class="cmd-desc">Summarize the current role (optional prompt N)</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.summary char [N]</div><div class="cmd-desc">Summarize the story characters (story mode) or the current role and persona (chat mode); optional prompt N</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.summary char [N] <span class="alias">/ .summary chars [N] / .summary character [N] / .summary characters [N] / .summary all [N]</span></div><div class="cmd-desc">Summarize the story characters (story mode) or the current role and persona (chat mode); optional prompt N</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.roles</div><div class="cmd-desc">List all available roles (chat mode only)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.bio r|role [N|NAME] <span class="alias">/ .bio p|persona [N|NAME]</span></div><div class="cmd-desc">Open the gist record for a role or persona in the browser (the type parameter picks role vs persona; defaults to the current one)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.open</div><div class="cmd-desc">Load the opening scene for the current role into the conversation (spoken as a voice note when voice mode is on)</div></div>
@@ -136,7 +136,7 @@
         <div class="cmd-item"><div class="cmd-trigger">.clear</div><div class="cmd-desc">Clear conversation memory; backs up the chat or story first</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.clean <span class="alias">/ .cl</span></div><div class="cmd-desc">Clear memory, back it up, and remove the chat messages</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.mode [chat|story] <span class="alias">/ .mo</span></div><div class="cmd-desc">Show or change the mode</div></div>
-        <div class="cmd-item"><div class="cmd-trigger">.recap [N] <span class="alias">/ .summary chat [N]</span></div><div class="cmd-desc">Summarize the last 50 messages, with optional prompt N</div></div>
+        <div class="cmd-item"><div class="cmd-trigger">.recap [N] <span class="alias">/ .summary chat [N] / .summary conversation [N]</span></div><div class="cmd-desc">Summarize the last 50 messages, with optional prompt N</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.ask QUESTION</div><div class="cmd-desc">Ask about conversation history</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.last [N]</div><div class="cmd-desc">Show recent messages (3 by default)</div></div>
         <div class="cmd-item"><div class="cmd-trigger">.length [N] <span class="alias">/ .len [N] / .l [N]</span></div><div class="cmd-desc">Set the target response length (~N words); <code class="text-[#ff9aa0]">.length clear</code> resets</div></div>

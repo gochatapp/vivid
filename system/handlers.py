@@ -261,7 +261,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"• `.role i` / `.role image` / `.r i` / `.r image` - List all roles with their images (add `s`/`small` for {SMALL_IMAGE_MAX_DIM}px, e.g. `.r i s`, or `vs` for {VERY_SMALL_IMAGE_MAX_DIM}px, e.g. `.r i vs`)\n"
         "• `.reload` - Reload current role; `.image` - Show role/persona images (chat) or story/character images (story)\n"
         "• `.summary r [N]` / `.summary role [N]` - Summarize the current role (aliases: `.rs [N]` / `.rolesummary [N]`)\n"
-        "• `.summary char [N]` - Summarize the story characters (story) or the role and persona (chat)\n"
+        "• `.summary char [N]` / `.summary chars [N]` / `.summary character [N]` / `.summary characters [N]` / `.summary all [N]` - Summarize the story characters (story) or the role and persona (chat)\n"
         "• `.roles` - List all available roles (chat mode only)\n"
         "• `.bio r|role [N|NAME]` / `.bio p|persona [N|NAME]` - Open the gist record for a role or persona (defaults to the current one)\n"
         "• `.open` - Load opening scene for current role into the conversation (spoken as a voice note when voice mode is on)\n\n"
@@ -294,7 +294,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "• `.clear` - Clear conversation memory; backs up the chat or story first\n"
         "• `.clean` / `.cl` - Clear memory, back it up, and remove chat messages\n"
         "• `.mode [chat|story]` / `.mo` - Show or change mode\n"
-        f"• `.recap [N]` / `.summary chat [N]` - Summarize recent conversation (token-limited), with optional prompt N\n"
+        f"• `.recap [N]` / `.summary chat [N]` / `.summary conversation [N]` - Summarize recent conversation (token-limited), with optional prompt N\n"
         "• `.ask QUESTION` - Ask about conversation history\n"
         "• `.last [N]` - Show recent messages (3 by default)\n"
         "• `.length [N]` / `.len [N]` / `.l [N]` - Set target response length (~N words); `.length clear` resets\n"
@@ -2201,8 +2201,8 @@ SUMMARY_USAGE = (
     "📋 **Summary command**\n"
     "• `.summary r [N]` / `.summary role [N]` - Summarize the current role\n"
     "• `.summary per [N]` / `.summary persona [N]` - Summarize the active persona\n"
-    "• `.summary char [N]` - Summarize the story characters (story) or the role and persona (chat)\n"
-    "• `.summary chat [N]` - Summarize the current conversation"
+    "• `.summary char [N]` / `.summary all [N]` - Summarize the story characters (story) or the role and persona (chat)\n"
+    "• `.summary chat [N]` / `.summary conversation [N]` - Summarize the current conversation"
 )
 
 
@@ -2212,7 +2212,7 @@ async def summary_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     Usage:
       .summary r [N] / .summary role [N]      - Role summary
       .summary per [N] / .summary persona [N] - User persona summary
-      .summary char [N]                     - Story characters (story) or role + persona (chat)
+      .summary char [N] / .summary all [N]    - Story characters (story) or role + persona (chat)
       .summary chat [N]                      - Conversation recap
     """
     if update.effective_user.id != get_telegram_user_id():
@@ -2234,7 +2234,7 @@ async def summary_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif target in ("per", "persona"):
         context.args = rest
         await persona_summary_command(update, context)
-    elif target in ("char", "chars", "character", "characters"):
+    elif target in ("char", "chars", "character", "characters", "all"):
         context.args = rest
         await character_summary_command(update, context)
     elif target in ("chat", "conversation"):
