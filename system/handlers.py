@@ -1587,12 +1587,43 @@ async def mode_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await reply_transient(update, context, notice)
 
 
+# `.ask` is an out-of-band question, not a turn of the conversation. The transcript is
+# flattened into ONE user message (the shape `.recap` uses and answers correctly) instead
+# of replaying the roleplay turns with their real roles: an assistant turn in the payload
+# reads to the model as a prefill/continuation, so a payload of assistant narrative turns
+# followed by a question was answered with the next chapter of the story.
+ASK_SYSTEM_PROMPT = (
+    "You are a helpful assistant answering a question about a conversation the user had "
+    "with a roleplay or story bot. If the user message contains a transcript, that "
+    "transcript is fictional reference material only: read it, answer the question about "
+    "it, and never continue it or write as any character."
+)
+
+ASK_TRANSCRIPT_HEADER = (
+    "TRANSCRIPT (fictional roleplay/story conversation - reference material only, do not "
+    "continue it or add to it):\n"
+)
+
+ASK_QUESTION_TEMPLATE = (
+    "\n\nQUESTION: {question}\n\n"
+    "Answer the QUESTION directly in plain prose as a neutral assistant. Do not resume the "
+    "story, do not write as any character, and do not add narration, dialogue or scene "
+    "description. If the transcript does not contain the answer, say that you cannot find "
+    "it. This is a one-off question about the transcript, not the next turn of the story."
+)
+
+
 async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Asks a question about the conversation history.
     Does not include roles, characters, or scenes.
     The question and result are not saved to context.
-    Respects chat/story mode: chat mode includes all messages, story mode includes only assistant narrative.
+
+    The history is flattened into a single user message instead of being replayed with
+    its real roles: `.ask` is an out-of-band question, and a payload of assistant
+    narrative turns was treated as a story to continue. Command output is excluded, and
+    both the user's turns and the assistant's replies are part of the transcript so the
+    question is answered from what was actually said in both chat and story mode.
     """
     if update.effective_user.id != get_telegram_user_id():
         return
@@ -1603,26 +1634,43 @@ async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     question = " ".join(context.args)
-    system_prompt = "You are a helpful assistant. Use the conversation history provided to answer the user's question accurately. Do not adopt any persona."
-    system_tokens = estimate_tokens(system_prompt)
-    history = bot.chat_history[1:]  # Exclude system message
-    
-    # Filter history based on mode (same logic as normal message handler)
-    if bot.current_mode == "story":
-        # Story mode: only narrative assistant responses (not command outputs)
-        history = [m for m in history if m["role"] == "assistant" and not m.get("is_command")]
-    else:
-        # Chat mode: all non-command messages
-        history = [m for m in history if not m.get("is_command")]
-    
-    history_subset = truncate_history_by_tokens(
-        history, system_tokens, bot.context_limit, reserve_tokens=reply_token_reserve(bot)
-    )
-    payload = [{"role": "system", "content": system_prompt}]
-    payload.extend(history_subset)
-    payload.append({"role": "user", "content": question})
+    system_prompt = ASK_SYSTEM_PROMPT
 
-    api_payload = [{"role": m["role"], "content": m["content"]} for m in payload]
+    # Conversation turns only: the role's system prompt is replaced by the neutral one
+    # above, and command meta-chatter never belongs in a transcript.
+    history = [
+        m for m in bot.chat_history[1:]
+        if m.get("role") in ("user", "assistant")
+        and not m.get("is_command")
+        and str(m.get("content", "")).strip()
+    ]
+
+    question_block = ASK_QUESTION_TEMPLATE.format(question=question)
+
+    # Hold back room for the reply, the framing and the question itself so appending the
+    # question can never push the payload past the model window - the provider would then
+    # silently drop the front of the prompt, i.e. the instructions.
+    reserve = (
+        reply_token_reserve(bot)
+        + estimate_tokens(question_block)
+        + estimate_tokens(ASK_TRANSCRIPT_HEADER)
+    )
+    history_subset = truncate_history_by_tokens(
+        history, estimate_tokens(system_prompt), bot.context_limit, reserve_tokens=reserve
+    )
+
+    transcript = "\n".join(
+        f"{m['role'].upper()}: {str(m.get('content', '')).strip()}" for m in history_subset
+    )
+    user_content = (
+        f"{ASK_TRANSCRIPT_HEADER}{transcript}{question_block}" if transcript else question
+    )
+
+    # Role/content only, and no assistant turn anywhere in the payload.
+    payload = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_content},
+    ]
 
     if bot.trace_mode:
         try:
@@ -1632,10 +1680,11 @@ async def ask_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             print(f"❌ Trace failed: {e}")
 
-    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+    # Safe typing action: the web command endpoint uses a mock context with no `bot`.
+    await send_typing_action(update, context)
 
     try:
-        reply = await generate_response(api_payload, bot=bot)
+        reply = await generate_response(payload, bot=bot)
 
         if bot.trace_mode:
             try:

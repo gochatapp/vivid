@@ -111,7 +111,19 @@ Every LLM prompt is prefixed with a composite System Instruction:
 --------------------
 * .ask (Out of Band):
     - Replaces current system persona with a neutral "Helpful Assistant" instruction.
+    - Flattens the history into ONE user message, the way `.recap` does: a
+      `TRANSCRIPT (reference material only)` block, then `QUESTION: <question>`, then an
+      explicit "answer in plain prose, do not continue the story, do not write as any
+      character" instruction. The turns are never replayed with their real roles: an
+      assistant turn in the payload is read as a prefill, which is what made `.ask`
+      answer with the next chapter of the story instead of an answer.
+    - The transcript holds the user's turns and the assistant's replies (command output
+      and system entries excluded) in both chat and story mode.
+    - Tokens are reserved for the reply, the framing and the question itself, so the
+      appended question can never push the payload past `num_ctx`.
+    - Payload is exactly one system message plus one user message; no assistant turns.
     - Queries history without appending the question/answer to the session history.
+    - Uses the mock-context-safe typing helper, so it also runs from the web command page.
 * .resend / .retry:
     - Finds last 'user' entry.
     - Removes user prompt and subsequent assistant response from history.
