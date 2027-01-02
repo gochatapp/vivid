@@ -523,7 +523,7 @@
               </div>
               <div class="sm:col-span-2 lg:col-span-3">
                 <label for="sexualPreferences" class="field-label">Preferences / Kinks <span class="text-neutral-500 font-normal">(optional)</span></label>
-                <input id="sexualPreferences" type="text" placeholder="e.g. teasing, affectionate, playful dominance" class="w-full rounded-xl px-3 py-2 text-sm" />
+                <textarea id="sexualPreferences" rows="1" placeholder="e.g. teasing, affectionate, playful dominance" class="w-full rounded-xl px-3 py-2 text-sm"></textarea>
               </div>
               <div class="sm:col-span-2 lg:col-span-3">
                 <label for="hardLimits" class="field-label">Hard Limits <span class="text-neutral-500 font-normal">(optional)</span></label>
@@ -1762,7 +1762,10 @@
       const text = Array.isArray(value)
         ? value.map((item) => String(item).trim()).filter(Boolean).join(", ")
         : value == null ? "" : String(value).trim();
-      return text;
+      // A field the creator typed over several lines (the auto-growing
+      // textareas) is flattened onto the one "Label: value" line this writes,
+      // so the description can still be read back into the form.
+      return text.replace(/\s*\r?\n\s*/g, " ");
     }
 
     function buildCharacterDescription(fields) {

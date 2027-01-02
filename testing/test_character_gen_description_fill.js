@@ -265,4 +265,37 @@ assert.deepStrictEqual(parseDescription(
 assert.deepStrictEqual(parseDescription("", options), {});
 assert.deepStrictEqual(parseDescription(undefined, options), {});
 
+// --- Preferences / Kinks auto-expands as the creator types ------------------
+// The field is one of the auto-growing textareas (the page grows every
+// <textarea> on input), so a long list of kinks stays readable while typing.
+assert(
+  /<textarea id="sexualPreferences" rows="1"[^>]*><\/textarea>/.test(html),
+  "Preferences / Kinks should be an auto-growing single-row textarea"
+);
+assert(
+  !/<input id="sexualPreferences"/.test(html),
+  "Preferences / Kinks should no longer be a fixed single-line input"
+);
+assert(
+  html.includes('document.querySelectorAll("textarea")'),
+  "the page should grow every textarea on input"
+);
+
+// A value typed over several lines still writes one "Label: value" line, so the
+// description reads back into the same field instead of dropping the rest.
+const multiLinePreferences = Object.assign({}, fullFields, {
+  sexualPreferences: "teasing,\naffectionate,\nplayful dominance"
+});
+const multiLineDescription = buildDescription(multiLinePreferences);
+assert(
+  multiLineDescription.includes(
+    "Preferences / Kinks: teasing, affectionate, playful dominance"
+  ),
+  multiLineDescription
+);
+assert.strictEqual(
+  parseDescription(multiLineDescription, options).sexualPreferences,
+  "teasing, affectionate, playful dominance"
+);
+
 console.log("Character Generator description fill tests passed.");
