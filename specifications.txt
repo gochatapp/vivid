@@ -162,9 +162,85 @@ Every LLM prompt is prefixed with a composite System Instruction:
       byte-identical re-publish, so its counts always match the pack.
     - `Character_<Slug>.md`: one character record.
     - `Story_<Slug>.md`: one story record.
+    - `ROLEPLAYCREATORSOURCEURL.md` (`github.source_url_filename`): the fast
+      source-URL record - one JSON list of every `source_url` the pack carries
+      (`format: source_url_registry`, `version`, `login`, `generated_at`,
+      `source_urls`, `count`), written only when a character with an Online URL
+      is saved (see the gate below). It is written in the same `POST`/`PATCH` as
+      the manifest, so an Online URL costs no second write; the list is read from
+      the files of the pack `GET` that publishing already made
+      (`source_urls_in_pack()`), so no extra download is needed either.
   A gist is a creator pack when it holds at least one record file
   (`Character_*.md` / `Story_*.md`): the manifest alone does not make a pack
   (detection stays record based, see §12).
+* Online URL gate (`users.json`): a character that carries an Online URL
+  (`source_url`) can only be saved while the publishing GitHub login (the token
+  owner, `GET /user`) is listed in the users registry - `users.json` in the gist
+  named by `github.users_gist_id`, the roster the registry account owns
+  (`chatDB` -> `users_gist_id`, format `user_registry`, entries under `users`).
+  The gate runs before the pack is read (`source_url_gate()`), so a refused save
+  writes nothing at all and answers 400 with the reason: no registry gist id
+  configured, a registry the token cannot read, a missing/malformed `users.json`,
+  or a login that is not in the roster. A character without an Online URL is
+  never gated and costs no extra GitHub call. The registry gists are read-only:
+  pychat never writes to them. An unlisted login is told to **publish at least
+  one original character** (no Online URL) first: the chatDB crawler picks up
+  new creator packs every hour and lists the pack it finds in `users.json`, and
+  only then can that login save an Online URL.
+* One Online URL, one record (`source_url_owners()`): the first "does this
+  Online URL already exist?" check is the creator's own pack - the `source_url`
+  frontmatter of every `Character_*.md` in the pack `GET` publishing already
+  made. A link another record carries is refused before anything is written
+  (`source_url_pack_error()`, 400): the message names the record(s) holding it
+  ("already saved in Character_<Slug>.md in your creator pack"), says to edit
+  that character instead and that nothing was published. The record being
+  replaced (`replace_filename`) is excluded from the check, so re-editing a
+  record with its own Online URL (or with a new one) stays allowed.
+* Master source-URL index (`source_urls.json`): the second "does this Online URL
+  already exist?" check, after the pack's own list (`source_urls_in_pack()`).
+  `source_urls.json` in the gist named by `github.source_urls_gist_id` (the
+  registry account's index, `chatDB` -> `source_urls_gist_id`, format
+  `source_url_registry`) is read through `master_source_urls()`. A URL the pack
+  does not carry but the index does belongs to another creator: the save is
+  refused before anything is written (`source_url_master_error()`, 400). An
+  index that cannot be read refuses an unknown URL too
+  (`source_url_master_unavailable_error()`) - nothing is taken on trust. The
+  check is skipped for a URL the creator's own pack already carries, so a
+  crawler-indexed own character still re-publishes.
+* "This Online URL already exists": the publish result reports it in
+  `source_urls` - `url` (the Online URL saved), `added` (`false` when the
+  `ROLEPLAYCREATORSOURCEURL.md` list already held the link, so `count` did not
+  grow), `duplicate` and `already_in` (always empty on a successful publish now
+  that an own-record duplicate is refused, kept for the response shape) and
+  `in_master` (`true` when the master index holds the URL; the own-pack check
+  came first, so this is `false` for an own URL). A URL that only the
+  `ROLEPLAYCREATORSOURCEURL.md` list holds - no record carries it any more - is
+  still the creator's own: the save is allowed and reported as `added: false`.
+  The Character Generator shows that in the publish status ("That Online URL was
+  already in the source-URL record.").
+* Online URL preflight (`GET /api/creator_pack/source_url_check?url=&replace=`):
+  the same checks the publish makes (users registry, the creator's own records,
+  master index) answered without writing anything, for the Character Generator.
+  It returns `allowed`, `message` (the refusal text, empty when allowed),
+  `reason`, `login`, `url`, `already_in` (the own records carrying the link),
+  `edit_filename` (the record to edit instead, `already_in[0]`, empty when the
+  URL is not in a record), `in_pack` and `in_master`; a blank `url` is allowed
+  without a lookup and a non-URL is a 400. `replace` is the online record being
+  re-edited, so its own URL is not counted as a duplicate.
+  The page asks it when the Chrome plugin pastes the Online URL
+  (`input`/`change`), when Generate Character Details is pressed (the generation
+  is stopped and the refusal shown) and before a local/**online**/**both**
+  publish (`local` only is never gated); the publish repeats every check on the
+  server. All three share one refusal handler: the message is shown in the
+  status overlay and stays in a notice under the Online URL field
+  (`#characterSourceUrlNotice`), and when `edit_filename` is set the page asks
+  **"Edit that character?"** in `#sourceUrlOwnerOverlay` with **Edit
+  Character_<Slug>.md** / **Cancel**. Edit refreshes the edit dropdown, selects
+  `online:<filename>` and loads the record (`loadOnlineRecord()`), so its own
+  URL is no duplicate and the next online publish replaces it in place. Cancel
+  is remembered (`lastOfferedSourceUrl`) until the field holds another link;
+  only an allowed verdict is cached (`sourceUrlGateCache`).
+
 * Record format: YAML frontmatter + Markdown body.
     - Character: `type`, `name`, `slug`, `summary`, `tags`, `thumb`,
       optional `source_url`, `creator_gist`, `published_at`, optional `updated_at`
@@ -229,7 +305,9 @@ Every LLM prompt is prefixed with a composite System Instruction:
   (`C:/dev/vivid/chatDB/scan_data.py`), which lists curated creators, reads
   explicit pack ids, searches `filename:ROLEPLAYCREATORPACKDATA` (the manifest
   token, see §12) and reads the records itself (see §12).
-* Web API: `POST /api/creator_pack/character`, `POST /api/creator_pack/story`,
+* Web API: `POST /api/creator_pack/character`,
+  `GET /api/creator_pack/source_url_check` (the Online URL preflight),
+  `POST /api/creator_pack/story`,
   `GET /api/creator_pack/story` (load a record into /story),
   `POST /api/creator_pack/story/install` (install into
   `chats_stories/stories/<name>!<gist_id>/` with `story_context/context.txt`,
@@ -237,7 +315,11 @@ Every LLM prompt is prefixed with a composite System Instruction:
 * Configuration (`config.yaml` -> `github:`): `token` (falls back to
   `GITHUB_TOKEN`), `creator_gist_id` (written on first publish),
   `manifest_filename` (default `ROLEPLAYCREATORPACKDATA.md`), `character_prefix`,
-  `story_prefix`.
+  `story_prefix`, `source_url_filename` (default
+  `ROLEPLAYCREATORSOURCEURL.md`), `users_gist_id` (the registry account's users
+  roster gist; empty means no Online URL can be saved), `source_urls_gist_id`
+  (the registry account's master source-URL index gist; empty means an unknown
+  Online URL cannot be verified and is refused).
 * Known limitations:
     - Story records are immutable by design: editing a published story means
       publishing a new record (`_2`), not updating the old one. Character

@@ -172,6 +172,7 @@
             <label for="characterSourceUrl" class="field-label mb-0">Online URL <span class="text-neutral-500 font-normal">(optional)</span></label>
             <p class="text-[11px] leading-relaxed text-neutral-500">If you are copying a bot/role from SpicyChat or JanitorAI, paste the URL here so we can avoid duplicates. Leave it blank for characters that you are creating yourself.</p>
             <input id="characterSourceUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://spicychat.ai/chat/... or https://janitorai.com/characters/..." class="w-full rounded-xl px-3 py-2 text-sm" />
+            <p id="characterSourceUrlNotice" class="hidden rounded-xl border border-red-900/70 bg-red-950/40 px-3 py-2 text-[11px] leading-relaxed text-red-200" role="alert"></p>
           </div>
         </div>
       </details>
@@ -705,6 +706,17 @@
     </div>
   </div>
 
+  <div id="sourceUrlOwnerOverlay" class="fixed inset-0 z-[110] hidden items-center justify-center bg-neutral-950/75 p-4" role="dialog" aria-modal="true" aria-labelledby="sourceUrlOwnerTitle">
+    <div class="w-full max-w-md rounded-2xl border border-neutral-700 bg-[#1e1e1e] p-5 shadow-2xl">
+      <h2 id="sourceUrlOwnerTitle" class="text-base font-bold text-neutral-100">That Online URL is already saved</h2>
+      <p id="sourceUrlOwnerMessage" class="mt-2 text-sm leading-relaxed text-neutral-400"></p>
+      <div class="mt-5 grid grid-cols-2 gap-3">
+        <button id="sourceUrlOwnerEdit" type="button" class="rounded-xl bg-[#d93a42] hover:bg-[#ed414a] px-4 py-2.5 text-sm font-semibold text-white">Edit that character</button>
+        <button id="sourceUrlOwnerCancel" type="button" class="rounded-xl border border-neutral-700 bg-neutral-800 hover:bg-neutral-700 px-4 py-2.5 text-sm text-neutral-300">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <div id="statusOverlay" class="fixed inset-0 z-[100] hidden items-center justify-center bg-neutral-950/75 p-4" role="dialog" aria-modal="true" aria-labelledby="statusTitle" tabindex="-1">
     <div class="w-full max-w-2xl rounded-2xl border border-neutral-700 bg-[#1e1e1e] p-5 shadow-2xl">
       <div class="flex items-start gap-3">
@@ -918,6 +930,11 @@
     const characterOutputInput = document.getElementById("characterOutput");
     const characterTagsInput = document.getElementById("characterTags");
     const characterSourceUrlInput = document.getElementById("characterSourceUrl");
+    const characterSourceUrlNotice = document.getElementById("characterSourceUrlNotice");
+    const sourceUrlOwnerOverlay = document.getElementById("sourceUrlOwnerOverlay");
+    const sourceUrlOwnerMessage = document.getElementById("sourceUrlOwnerMessage");
+    const sourceUrlOwnerEditButton = document.getElementById("sourceUrlOwnerEdit");
+    const sourceUrlOwnerCancelButton = document.getElementById("sourceUrlOwnerCancel");
     const publishLocalButton = document.getElementById("publishLocalBtn");
     const publishOnlineButton = document.getElementById("publishOnlineBtn");
     const publishBothButton = document.getElementById("publishBothBtn");
@@ -930,6 +947,10 @@
     let publishInProgress = false;
     let onlinePublished = false;
     let resolvePublishTypeChoice = null;
+    let resolveSourceUrlOwnerChoice = null;
+    // The Online URL the "edit that character?" dialog was last offered for, so
+    // Cancel is remembered until the field holds another link.
+    let lastOfferedSourceUrl = "";
     let characterNameWasEdited = false;
     let openingSceneUndoValue = null;
     let processedImageBlob = null;
@@ -3031,6 +3052,9 @@
       if (event.key === "Escape" && resolvePublishTypeChoice) {
         finishPublishTypeChoice("");
       }
+      if (event.key === "Escape" && resolveSourceUrlOwnerChoice) {
+        finishSourceUrlOwnerChoice(false);
+      }
     });
 
     function blobToBase64(blob) {
@@ -3113,14 +3137,138 @@
 
       const result = await postCharacterJson("/api/creator_pack/character", payload);
       if (!result.html_url) throw new Error("GitHub updated the creator gist but returned no URL.");
+      const sourceUrls = result.source_urls || {};
       return {
         url: result.html_url,
         id: result.gist_id || "",
         filename: result.filename || "",
         thumbnailWarning: result.thumb_warning || "",
-        replaced: Boolean(result.replaced)
+        replaced: Boolean(result.replaced),
+        // "Does this Online URL already exist?" - the pack's own answer: the
+        // record file(s) already carrying it, and whether the URL record list
+        // already held the link.
+        sourceUrlOwners: Array.isArray(sourceUrls.already_in) ? sourceUrls.already_in : [],
+        sourceUrlListed: Boolean(sourceUrls.written) && sourceUrls.added === false,
+        reused: Boolean(result.reused)
       };
     }
+
+    // The Online URL is gated: only a login the users registry lists may save
+    // one, and the URL must not already be claimed by another record.
+    // /api/creator_pack/source_url_check answers the same three checks the
+    // publish makes (users registry, the creator's own records, the master
+    // source-URL index), so the refusal is shown when the Chrome plugin fills
+    // the field and when Generate Character Details is pressed - before an LLM
+    // call is spent on a character that could never be published online. A URL
+    // already carried by one of the creator's own records is refused the same
+    // way, and the record it lives in (edit_filename) is offered for editing.
+    const sourceUrlGateCache = new Map();
+    let sourceUrlGateCheckTimer = 0;
+
+    function onlineEditFilename() {
+      // Re-editing an online record: its own URL is not a duplicate of itself.
+      return editTarget && editTarget.state === "online" ? editTarget.filename || "" : "";
+    }
+
+    async function checkSourceUrlGate() {
+      const url = characterSourceUrlInput.value.trim();
+      if (!url || !isValidSourceUrl(url)) {
+        return { allowed: true, message: "", alreadyIn: [], editFilename: "" };
+      }
+      const replace = onlineEditFilename();
+      const key = url + "|" + replace;
+      if (sourceUrlGateCache.has(key)) return sourceUrlGateCache.get(key);
+      const query = new URLSearchParams({ url });
+      if (replace) query.set("replace", replace);
+      const response = await fetch(
+        "/api/creator_pack/source_url_check?" + query.toString(),
+        { cache: "no-store" }
+      );
+      const data = await response.json().catch(() => ({}));
+      const result = {
+        allowed: response.ok && data.allowed !== false,
+        message: String(
+          data.error || data.message
+          || (response.ok ? "" : "The Online URL could not be verified.")
+        ),
+        alreadyIn: Array.isArray(data.already_in) ? data.already_in : [],
+        editFilename: String(data.edit_filename || "")
+      };
+      // Only a yes is remembered: a refusal is asked again next time, so a
+      // pack the crawler has listed meanwhile is picked up without a reload.
+      if (result.allowed) sourceUrlGateCache.set(key, result);
+      return result;
+    }
+
+    // The refusal also stays under the field, so it is still readable once the
+    // status overlay is closed.
+    function setSourceUrlNotice(message) {
+      const text = String(message || "");
+      characterSourceUrlNotice.textContent = text;
+      characterSourceUrlNotice.classList.toggle("hidden", !text);
+    }
+
+    function showSourceUrlGateRefusal(message) {
+      setSourceUrlNotice(message);
+      setPublishStatus(message, true);
+      showStatus("Online URL not allowed", message, false);
+    }
+
+    function finishSourceUrlOwnerChoice(edit) {
+      if (!resolveSourceUrlOwnerChoice) return;
+      const resolve = resolveSourceUrlOwnerChoice;
+      resolveSourceUrlOwnerChoice = null;
+      sourceUrlOwnerOverlay.classList.add("hidden");
+      sourceUrlOwnerOverlay.classList.remove("flex");
+      resolve(Boolean(edit));
+    }
+
+    // "Edit that character?" - the record already holding the Online URL is
+    // named on the button, so the choice is unambiguous.
+    function offerSourceUrlOwnerEdit(filename, message) {
+      sourceUrlOwnerMessage.textContent = message || "";
+      sourceUrlOwnerEditButton.textContent = "Edit " + filename;
+      sourceUrlOwnerOverlay.classList.remove("hidden");
+      sourceUrlOwnerOverlay.classList.add("flex");
+      return new Promise((resolve) => {
+        resolveSourceUrlOwnerChoice = resolve;
+        sourceUrlOwnerEditButton.focus();
+      });
+    }
+
+    // Load that record as the edit target: its own URL is no duplicate then, so
+    // the next online publish replaces the record in place.
+    async function editSourceUrlOwner(filename) {
+      await refreshEditCharacterOptions();
+      await selectEditOption("online:" + filename);
+      await loadOnlineRecord(filename);
+      lastOfferedSourceUrl = "";
+      setSourceUrlNotice("");
+      hideStatus();
+    }
+
+    // One refusal path for the field, the Generate button and Publish: show the
+    // server's words, then offer the edit when the link already lives in one of
+    // the creator's own records. Resolves once the dialog is answered.
+    async function handleBlockedSourceUrl(gate) {
+      showSourceUrlGateRefusal(gate.message);
+      const filename = gate.editFilename || "";
+      const url = characterSourceUrlInput.value.trim();
+      if (!filename || url === lastOfferedSourceUrl) return;
+      lastOfferedSourceUrl = url;
+      if (!(await offerSourceUrlOwnerEdit(filename, gate.message))) return;
+      try {
+        await editSourceUrlOwner(filename);
+      } catch (error) {
+        setPublishStatus(error.message || "The character could not be loaded for editing.", true);
+      }
+    }
+
+    sourceUrlOwnerEditButton.addEventListener("click", () => finishSourceUrlOwnerChoice(true));
+    sourceUrlOwnerCancelButton.addEventListener("click", () => finishSourceUrlOwnerChoice(false));
+    sourceUrlOwnerOverlay.addEventListener("click", (event) => {
+      if (event.target === sourceUrlOwnerOverlay) finishSourceUrlOwnerChoice(false);
+    });
 
     async function publishCharacter(mode) {
       if (publishInProgress || generationInProgress) return;
@@ -3134,6 +3282,23 @@
       if (!isValidSourceUrl(characterSourceUrlInput.value)) {
         setPublishStatus("The Online URL must be a full link starting with http:// or https://, or left empty.", true);
         return;
+      }
+      // An online publish is refused here too, before the pack is touched: the
+      // same refusal the server would answer, shown without waiting for it. A
+      // local save never carries the Online URL, so it is never gated.
+      if (mode !== "local" && characterSourceUrlInput.value.trim()) {
+        publishInProgress = true;
+        let gate = null;
+        try {
+          gate = await checkSourceUrlGate();
+        } catch (error) {
+          gate = null;
+        }
+        if (gate && !gate.allowed) {
+          publishInProgress = false;
+          await handleBlockedSourceUrl(gate);
+          return;
+        }
       }
 
       publishInProgress = true;
@@ -3198,6 +3363,14 @@
             (onlineResult.filename || "a creator record") +
             ": " + onlineResult.url
           );
+          if (onlineResult.sourceUrlOwners.length) {
+            messages.push(
+              "That Online URL was already saved in " +
+              onlineResult.sourceUrlOwners.join(", ") + "."
+            );
+          } else if (onlineResult.sourceUrlListed) {
+            messages.push("That Online URL was already in the source-URL record.");
+          }
           if (onlineResult.thumbnailWarning) messages.push(onlineResult.thumbnailWarning);
         }
         const message = messages.join(" ");
@@ -3231,6 +3404,38 @@
     publishOnlineButton.addEventListener("click", () => publishCharacter("online"));
     publishBothButton.addEventListener("click", () => publishCharacter("both"));
 
+    // The Chrome plugin pastes the Online URL and dispatches input/change: that
+    // is "Character Gen was called with values", so the gate answers right away
+    // instead of waiting for a Generate or Publish click.
+    const checkSourceUrlAfterEdit = () => {
+      window.clearTimeout(sourceUrlGateCheckTimer);
+      sourceUrlGateCheckTimer = window.setTimeout(async () => {
+        const url = characterSourceUrlInput.value.trim();
+        if (!url) {
+          // The field was emptied: the notice goes and a Cancel is forgotten.
+          lastOfferedSourceUrl = "";
+          setSourceUrlNotice("");
+          return;
+        }
+        // Only a complete-looking link is asked about, so typing it does not
+        // fire a lookup per keystroke; publishing validates the field itself.
+        if (!/^https?:\/\/[^\s/]+\.[^\s/]+/i.test(url)) return;
+        let gate = null;
+        try {
+          gate = await checkSourceUrlGate();
+        } catch (error) {
+          return;
+        }
+        if (gate && !gate.allowed) {
+          await handleBlockedSourceUrl(gate);
+        } else if (gate) {
+          setSourceUrlNotice("");
+        }
+      }, 400);
+    };
+    characterSourceUrlInput.addEventListener("input", checkSourceUrlAfterEdit);
+    characterSourceUrlInput.addEventListener("change", checkSourceUrlAfterEdit);
+
     generateButton.addEventListener("click", async () => {
       const adultAgeError = validateAdultCharacterAge();
       if (adultAgeError) {
@@ -3240,6 +3445,24 @@
       if (!serverSelect.value || !modelSelect.value) {
         showStatus("LLM configuration required", "Select a configured server and model in Section 1 before generating character details.", false);
         return;
+      }
+      // An Online URL that could never be saved stops the generation too: the
+      // creator has to publish at least one original character (no Online URL)
+      // first and wait for the hourly crawler to list the pack. A link already
+      // saved in one of the creator's own records offers to edit that record.
+      if (characterSourceUrlInput.value.trim()) {
+        let gate = null;
+        try {
+          gate = await checkSourceUrlGate();
+        } catch (error) {
+          showStatus("Online URL could not be verified", error.message || "Check the Online URL and try again.", false);
+          return;
+        }
+        if (gate && !gate.allowed) {
+          await handleBlockedSourceUrl(gate);
+          return;
+        }
+        setSourceUrlNotice("");
       }
 
       generateButton.disabled = true;

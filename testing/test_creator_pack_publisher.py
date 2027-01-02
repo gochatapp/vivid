@@ -8,6 +8,7 @@ Run:  python testing/test_creator_pack_publisher.py
 """
 
 import asyncio
+import json
 import re
 import sys
 import tempfile
@@ -554,6 +555,308 @@ async def run():
             except cp.CreatorPackError as exc:
                 check("replacing a story record raises",
                       "*.md record" in str(exc), str(exc))
+
+            print("\nOnline URL gate (users registry)")
+            registry_id = "a" * 32
+            empty_registry_id = "b" * 32
+            fake.files[registry_id] = {
+                "users.json": json.dumps({
+                    "format": "user_registry",
+                    "users": {"vividcreator": {"login": "vividcreator"}},
+                })
+            }
+            fake.gists[registry_id] = {"owner": {"login": "gochatapp"}}
+            fake.files[empty_registry_id] = {"notes.md": "no roster in this gist"}
+            fake.gists[empty_registry_id] = {"owner": {"login": "gochatapp"}}
+            # The master source-URL index (chatDB -> github.source_urls_gist_id):
+            # every source_url another creator already published.
+            master_id = "d" * 32
+            master_owned_url = "https://janitorai.com/characters/someone-elses-bot"
+
+            def master_json(urls):
+                return json.dumps({
+                    "format": cp.SOURCE_URL_REGISTRY_FORMAT,
+                    "source_urls": list(urls),
+                    "count": len(list(urls)),
+                })
+
+            fake.files[master_id] = {"source_urls.json": master_json([master_owned_url])}
+            fake.gists[master_id] = {"owner": {"login": "gochatapp"}}
+            source_url_one = "https://janitorai.com/characters/sourced-one"
+            source_url_two = "https://janitorai.com/characters/sourced-two"
+
+            def registry_writes():
+                return [
+                    call for call in fake.calls
+                    if call["method"] in ("POST", "PATCH")
+                    and (registry_id in str(call["path"])
+                         or empty_registry_id in str(call["path"]))
+                ]
+
+            pack_before_gate = dict(fake.files[gist_id])
+            patch_count_before = len(
+                [call for call in fake.calls if call["method"] == "PATCH"]
+            )
+
+            # No registry gist configured at all: an Online URL cannot be saved.
+            try:
+                await cp.publish_character(
+                    name="Gated",
+                    profile="Wants an Online URL.",
+                    source_url=source_url_one,
+                )
+                check("a source_url without a configured registry is refused",
+                      False, "no error raised")
+            except cp.CreatorPackError as exc:
+                check("a source_url without a configured registry is refused",
+                      "users registry" in str(exc) and "configured" in str(exc),
+                      str(exc))
+            check("the refused save wrote nothing at all",
+                  dict(fake.files[gist_id]) == pack_before_gate
+                  and len([call for call in fake.calls
+                           if call["method"] == "PATCH"]) == patch_count_before,
+                  str(sorted(fake.files[gist_id])))
+            offline = await cp.publish_character(
+                name="No Url", profile="Offline only.")
+            check("a character without an Online URL needs no registry",
+                  offline["filename"] == "Character_No-Url.md"
+                  and offline["source_urls"]["written"] is False,
+                  str(offline.get("source_urls")))
+
+            # A registry that does not list this login refuses the save too.
+            with mock.patch.dict(app_config.CONFIG["github"],
+                                 {"users_gist_id": registry_id,
+                                  "source_urls_gist_id": master_id}):
+                good_roster = fake.files[registry_id]["users.json"]
+                fake.files[registry_id]["users.json"] = json.dumps(
+                    {"format": "user_registry",
+                     "users": {"someoneelse": {"login": "someoneelse"}}}
+                )
+                pack_before_gate = dict(fake.files[gist_id])
+                try:
+                    await cp.publish_character(
+                        name="Gated",
+                        profile="Wants an Online URL.",
+                        source_url=source_url_one,
+                    )
+                    check("an unlisted login cannot save an Online URL",
+                          False, "no error raised")
+                except cp.CreatorPackError as exc:
+                    check("an unlisted login cannot save an Online URL",
+                          "not listed in users.json" in str(exc), str(exc))
+                check("the unlisted attempt wrote nothing",
+                      dict(fake.files[gist_id]) == pack_before_gate,
+                      str(sorted(fake.files[gist_id])))
+
+                # A registry gist without users.json refuses as well.
+                with mock.patch.dict(app_config.CONFIG["github"],
+                                     {"users_gist_id": empty_registry_id,
+                                      "source_urls_gist_id": master_id}):
+                    try:
+                        await cp.publish_character(
+                            name="Gated",
+                            profile="Wants an Online URL.",
+                            source_url=source_url_one,
+                        )
+                        check("a registry without users.json refuses the save",
+                              False, "no error raised")
+                    except cp.CreatorPackError as exc:
+                        check("a registry without users.json refuses the save",
+                              "users.json is not in the registry gist" in str(exc),
+                              str(exc))
+
+                # Listed login: the Online URL is saved and recorded.
+                fake.files[registry_id]["users.json"] = good_roster
+                allowed = await cp.publish_character(
+                    name="Sourced",
+                    summary="Copied from a public bot.",
+                    profile="Sourced profile.",
+                    source_url=source_url_one,
+                )
+                check("a listed login may save the Online URL",
+                      allowed["source_urls"]["written"] is True
+                      and allowed["source_urls"]["count"] == 1,
+                      str(allowed.get("source_urls")))
+                check("the character record carries the Online URL",
+                      "source_url: " + source_url_one
+                      in fake.files[gist_id]["Character_Sourced.md"],
+                      fake.files[gist_id]["Character_Sourced.md"])
+                source_record_text = fake.files[gist_id].get(
+                    "ROLEPLAYCREATORSOURCEURL.md", "")
+                check("the source_url record was written",
+                      source_url_one in source_record_text, source_record_text)
+                source_record = json.loads(source_record_text or "{}")
+                check("the source_url record is the fast JSON shape",
+                      source_record.get("format") == cp.SOURCE_URL_REGISTRY_FORMAT
+                      and source_record.get("login") == "vividcreator"
+                      and source_record.get("source_urls") == [source_url_one]
+                      and source_record.get("count") == 1,
+                      source_record_text)
+                last_patch = [
+                    call for call in fake.calls if call["method"] == "PATCH"
+                ][-1]
+                patched = ((last_patch.get("body") or {}).get("files") or {})
+                check("the record rides the same PATCH as the manifest",
+                      sorted(patched) == ["Character_Sourced.md",
+                                          "ROLEPLAYCREATORPACKDATA.md",
+                                          "ROLEPLAYCREATORSOURCEURL.md"],
+                      str(sorted(patched)))
+                check("the registry gist is never written to",
+                      registry_writes() == [], str(registry_writes()))
+
+                # A second Online URL joins the record instead of replacing it.
+                second = await cp.publish_character(
+                    name="Sourced Two",
+                    profile="Second sourced profile.",
+                    source_url=source_url_two,
+                )
+                check("a second Online URL is added to the record",
+                      second["source_urls"]["written"] is True
+                      and second["source_urls"]["count"] == 2,
+                      str(second.get("source_urls")))
+                merged = json.loads(
+                    fake.files[gist_id]["ROLEPLAYCREATORSOURCEURL.md"])
+                check("both Online URLs are in the record",
+                      merged["source_urls"] == sorted([source_url_one, source_url_two])
+                      and merged["count"] == 2, json.dumps(merged))
+
+                # Re-saving a record with its own Online URL is not a duplicate.
+                own = await cp.publish_character(
+                    name="Sourced",
+                    summary="Copied from a public bot.",
+                    profile="Sourced profile, edited.",
+                    source_url=source_url_one,
+                    replace_filename="Character_Sourced.md",
+                )
+                check("re-saving a record with its own Online URL is no duplicate",
+                      own["source_urls"]["duplicate"] is False
+                      and own["source_urls"]["already_in"] == []
+                      and own["source_urls"]["added"] is False
+                      and own["source_urls"]["count"] == 2,
+                      str(own.get("source_urls")))
+
+                # The same Online URL in a new record: refused and told where it
+                # is, because one Online URL belongs to one record. Nothing is
+                # written - the creator is meant to edit that record instead.
+                pack_before_repeat = dict(fake.files[gist_id])
+                patches_before_repeat = len(
+                    [call for call in fake.calls if call["method"] == "PATCH"]
+                )
+                try:
+                    await cp.publish_character(
+                        name="Sourced Again",
+                        profile="Same Online URL, another profile.",
+                        source_url=source_url_one,
+                    )
+                    check("a repeated Online URL is refused", False,
+                          "no error raised")
+                except cp.CreatorPackError as exc:
+                    check("a repeated Online URL names the record holding it",
+                          "already saved in Character_Sourced.md"
+                          in str(exc) and source_url_one in str(exc),
+                          str(exc))
+                    check("the refusal says nothing was published",
+                          "Edit that character instead" in str(exc)
+                          and "Nothing was published" in str(exc), str(exc))
+                check("the repeated Online URL wrote nothing",
+                      dict(fake.files[gist_id]) == pack_before_repeat
+                      and len([call for call in fake.calls
+                               if call["method"] == "PATCH"])
+                      == patches_before_repeat,
+                      str(sorted(fake.files[gist_id])))
+                check("the repeated Online URL was not listed either",
+                      json.loads(fake.files[gist_id]
+                                 ["ROLEPLAYCREATORSOURCEURL.md"])["count"] == 2,
+                      fake.files[gist_id]["ROLEPLAYCREATORSOURCEURL.md"])
+
+                # A URL another creator already published: the master index
+                # (github.source_urls_gist_id -> source_urls.json) refuses it.
+                pack_before_master = dict(fake.files[gist_id])
+                patches_before_master = len(
+                    [call for call in fake.calls if call["method"] == "PATCH"]
+                )
+                try:
+                    await cp.publish_character(
+                        name="Taken Url",
+                        profile="Someone else's Online URL.",
+                        source_url=master_owned_url,
+                    )
+                    check("an Online URL in the master index is refused",
+                          False, "no error raised")
+                except cp.CreatorPackError as exc:
+                    check("an Online URL in the master index is refused",
+                          "master source-URL registry" in str(exc)
+                          and master_owned_url in str(exc), str(exc))
+                check("the master-index refusal wrote nothing",
+                      dict(fake.files[gist_id]) == pack_before_master
+                      and len([call for call in fake.calls
+                               if call["method"] == "PATCH"]) == patches_before_master,
+                      str(sorted(fake.files[gist_id])))
+
+                # The pack's own record wins over the master index: re-editing
+                # the record that carries the URL stays allowed even once the
+                # crawler has indexed that link into the master list.
+                fake.files[master_id]["source_urls.json"] = master_json(
+                    [master_owned_url, source_url_two])
+                own_master = await cp.publish_character(
+                    name="Sourced Two",
+                    profile="Own Online URL the crawler already indexed.",
+                    source_url=source_url_two,
+                    replace_filename="Character_Sourced-Two.md",
+                )
+                check("the pack's own record wins over the master index",
+                      own_master["source_urls"]["written"] is True
+                      and own_master["source_urls"]["in_master"] is False
+                      and own_master["source_urls"]["duplicate"] is False,
+                      str(own_master.get("source_urls")))
+                check("re-editing kept its own Online URL",
+                      "source_url: " + source_url_two
+                      in fake.files[gist_id]["Character_Sourced-Two.md"],
+                      fake.files[gist_id]["Character_Sourced-Two.md"])
+                fake.files[master_id]["source_urls.json"] = master_json(
+                    [master_owned_url])
+
+                # Without the master index configured an unknown URL cannot be
+                # verified, so it is refused rather than taken on trust.
+                with mock.patch.dict(app_config.CONFIG["github"],
+                                     {"source_urls_gist_id": ""}):
+                    try:
+                        await cp.publish_character(
+                            name="No Master",
+                            profile="Master index not configured.",
+                            source_url="https://janitorai.com/characters/unknown-bot",
+                        )
+                        check("an unconfigured master index refuses the save",
+                              False, "no error raised")
+                    except cp.CreatorPackError as exc:
+                        check("an unconfigured master index refuses the save",
+                              "could not be checked" in str(exc)
+                              and "Nothing was published" in str(exc), str(exc))
+
+                # A master gist without source_urls.json refuses as well.
+                with mock.patch.dict(app_config.CONFIG["github"],
+                                     {"source_urls_gist_id": empty_registry_id}):
+                    try:
+                        await cp.publish_character(
+                            name="No Master File",
+                            profile="Master index holds no source_urls.json.",
+                            source_url="https://janitorai.com/characters/unknown-bot",
+                        )
+                        check("a master gist without source_urls.json refuses",
+                              False, "no error raised")
+                    except cp.CreatorPackError as exc:
+                        check("a master gist without source_urls.json refuses",
+                              "source_urls.json is not in the registry gist"
+                              in str(exc), str(exc))
+
+                # A publish without an Online URL leaves the list untouched.
+                plain = await cp.publish_character(
+                    name="Plain", profile="No Online URL at all.")
+                check("a publish without an Online URL leaves the record alone",
+                      plain["source_urls"]["written"] is False
+                      and json.loads(fake.files[gist_id]
+                                     ["ROLEPLAYCREATORSOURCEURL.md"])["count"] == 2,
+                      str(plain.get("source_urls")))
 
             print("\nlimits and recovery")
             over_files = {f"Character_N{i}.md": "x" for i in range(300)}

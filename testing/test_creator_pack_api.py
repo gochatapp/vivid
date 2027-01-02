@@ -7,6 +7,7 @@ Run:  python testing/test_creator_pack_api.py
 """
 
 import asyncio
+import json
 import re
 import sys
 import tempfile
@@ -122,6 +123,28 @@ def story_payload():
 
 async def run():
     fake = FakeGitHub()
+    # The users registry (chatDB -> github.users_gist_id): an Online URL is only
+    # saved for a login listed in its users.json.
+    registry_id = "c" * 32
+    fake.files[registry_id] = {
+        "users.json": json.dumps({
+            "format": "user_registry",
+            "users": {"vividcreator": {"login": "vividcreator"}},
+        })
+    }
+    fake.gists[registry_id] = {"owner": {"login": "gochatapp"}}
+    # The master source-URL index (chatDB -> github.source_urls_gist_id): every
+    # source_url another creator already published.
+    master_id = "d" * 32
+    master_owned_url = "https://janitorai.com/characters/someone-elses-bot"
+    fake.files[master_id] = {
+        "source_urls.json": json.dumps({
+            "format": cp.SOURCE_URL_REGISTRY_FORMAT,
+            "source_urls": [master_owned_url],
+            "count": 1,
+        })
+    }
+    fake.gists[master_id] = {"owner": {"login": "gochatapp"}}
     uploads = []
     downloaded = []
     tmp_dir = Path(tempfile.mkdtemp(prefix="vividpackapi_"))
@@ -152,7 +175,9 @@ async def run():
     with mock.patch.object(cp, "github_request", fake), \
          mock.patch.object(cp, "save_creator_gist_id", remember_gist_id), \
          mock.patch.dict(app_config.CONFIG, {
-             "github": {"token": "test-token", "creator_gist_id": ""},
+             "github": {"token": "test-token", "creator_gist_id": "",
+                        "users_gist_id": registry_id,
+                        "source_urls_gist_id": master_id},
              "GITHUB_TOKEN": "test-token",
          }):
         try:
@@ -451,6 +476,58 @@ async def run():
                 check("online URL stored in the YAML frontmatter",
                       "source_url: https://janitorai.com/characters/ada-lovelace"
                       in url_text, url_text)
+                check("the source_urls record is reported back",
+                      (data.get("source_urls") or {}).get("written") is True
+                      and (data.get("source_urls") or {}).get("count") == 1,
+                      str(data.get("source_urls")))
+                check("the source_urls record file was written in the pack",
+                      "https://janitorai.com/characters/ada-lovelace"
+                      in fake.files[gist_id].get("ROLEPLAYCREATORSOURCEURL.md", ""),
+                      str(sorted(fake.files[gist_id])))
+
+                # A login the users registry does not list may not save a URL.
+                good_roster = fake.files[registry_id]["users.json"]
+                fake.files[registry_id]["users.json"] = json.dumps({
+                    "format": "user_registry",
+                    "users": {"someoneelse": {"login": "someoneelse"}},
+                })
+                resp = await client.post("/api/creator_pack/character", json={
+                    "name": "Ada Unlisted",
+                    "description": "Ada, copied from another site.",
+                    "source_url": "https://janitorai.com/characters/ada-unlisted",
+                    "image_base64": "data:image/png;base64,AAAA",
+                })
+                data = await resp.json()
+                check("an unlisted login is refused with 400",
+                      resp.status == 400
+                      and "users registry" in str(data.get("error") or ""),
+                      f"got {resp.status} ({data})")
+                check("the refused save added no record file",
+                      "Character_Ada-Unlisted.md" not in fake.files[gist_id],
+                      str(sorted(fake.files[gist_id])))
+                fake.files[registry_id]["users.json"] = good_roster
+
+                # The same Online URL again: one Online URL belongs to one
+                # record, so the pack's own record refuses it and names itself.
+                resp = await client.post("/api/creator_pack/character", json={
+                    "name": "Ada Copied Twice",
+                    "description": "Ada, copied again from the same place.",
+                    "source_url": "https://janitorai.com/characters/ada-lovelace",
+                    "image_base64": "data:image/png;base64,AAAA",
+                })
+                data = await resp.json()
+                check("a repeated Online URL -> 400 naming the record",
+                      resp.status == 400
+                      and "already saved in Character_Ada-Copied.md"
+                      in str(data.get("error") or ""),
+                      f"got {resp.status} ({data})")
+                check("the repeated Online URL added no record file",
+                      "Character_Ada-Copied-Twice.md" not in fake.files[gist_id],
+                      str(sorted(fake.files[gist_id])))
+                check("the repeated Online URL was not listed twice",
+                      json.loads(fake.files[gist_id]["ROLEPLAYCREATORSOURCEURL.md"])
+                      ["count"] == 1,
+                      fake.files[gist_id]["ROLEPLAYCREATORSOURCEURL.md"])
 
                 resp = await client.post("/api/creator_pack/character", json={
                     "name": "Bad URL",
@@ -461,6 +538,159 @@ async def run():
                 check("non-URL source_url -> 400", resp.status == 400,
                       f"got {resp.status}")
 
+                # A URL another creator already published: the master index
+                # (source_urls.json) refuses it with 400 and writes nothing.
+                resp = await client.post("/api/creator_pack/character", json={
+                    "name": "Taken Url",
+                    "description": "Someone else's bot.",
+                    "source_url": master_owned_url,
+                    "image_base64": "data:image/png;base64,AAAA",
+                })
+                data = await resp.json()
+                check("an Online URL in the master index -> 400",
+                      resp.status == 400
+                      and "master source-URL registry" in str(data.get("error") or ""),
+                      f"got {resp.status} ({data})")
+                check("the master-index refusal added no record file",
+                      "Character_Taken-Url.md" not in fake.files[gist_id],
+                      str(sorted(fake.files[gist_id])))
+
+                print("\nGET /api/creator_pack/source_url_check")
+                resp = await client.get("/api/creator_pack/source_url_check")
+                data = await resp.json()
+                check("a blank Online URL is allowed without a lookup",
+                      resp.status == 200 and data.get("allowed") is True
+                      and data.get("message") == "", f"got {resp.status} ({data})")
+
+                resp = await client.get(
+                    "/api/creator_pack/source_url_check",
+                    params={"url": "https://janitorai.com/characters/ada-lovelace"},
+                )
+                data = await resp.json()
+                check("an own-record URL is refused up front",
+                      resp.status == 200 and data.get("allowed") is False
+                      and data.get("in_pack") is True
+                      and data.get("already_in") == ["Character_Ada-Copied.md"]
+                      and data.get("edit_filename") == "Character_Ada-Copied.md",
+                      f"got {resp.status} ({data})")
+                check("the own-record refusal names the record to edit",
+                      "already saved in Character_Ada-Copied.md"
+                      in str(data.get("message") or "")
+                      and "Edit that character instead"
+                      in str(data.get("message") or ""),
+                      str(data.get("message")))
+
+                resp = await client.get(
+                    "/api/creator_pack/source_url_check",
+                    params={"url": "https://janitorai.com/characters/ada-lovelace",
+                            "replace": "Character_Ada-Copied.md"},
+                )
+                data = await resp.json()
+                check("re-editing the record that holds the URL is allowed",
+                      resp.status == 200 and data.get("allowed") is True
+                      and data.get("already_in") == []
+                      and data.get("edit_filename") == ""
+                      and data.get("in_pack") is True,
+                      f"got {resp.status} ({data})")
+
+                # A URL no record carries any more, still listed by the source-URL
+                # record: the creator's own link, saving stays allowed.
+                ada_record = fake.files[gist_id].pop("Character_Ada-Copied.md")
+                resp = await client.get(
+                    "/api/creator_pack/source_url_check",
+                    params={"url": "https://janitorai.com/characters/ada-lovelace"},
+                )
+                data = await resp.json()
+                check("a URL only the source-URL record lists is allowed",
+                      resp.status == 200 and data.get("allowed") is True
+                      and data.get("in_pack") is True
+                      and data.get("already_in") == []
+                      and data.get("edit_filename") == "",
+                      f"got {resp.status} ({data})")
+                fake.files[gist_id]["Character_Ada-Copied.md"] = ada_record
+
+                resp = await client.get(
+                    "/api/creator_pack/source_url_check",
+                    params={"url": master_owned_url},
+                )
+                data = await resp.json()
+                check("a URL in the master index is refused up front",
+                      resp.status == 200 and data.get("allowed") is False
+                      and data.get("in_master") is True
+                      and "master source-URL registry" in str(data.get("message") or ""),
+                      f"got {resp.status} ({data})")
+
+                resp = await client.get(
+                    "/api/creator_pack/source_url_check",
+                    params={"url": "https://janitorai.com/characters/brand-new-bot"},
+                )
+                data = await resp.json()
+                check("an unknown URL for a listed login is allowed",
+                      resp.status == 200 and data.get("allowed") is True
+                      and data.get("in_pack") is False
+                      and data.get("in_master") is False
+                      and data.get("login") == "vividcreator",
+                      f"got {resp.status} ({data})")
+
+                resp = await client.get(
+                    "/api/creator_pack/source_url_check",
+                    params={"url": "janitorai ada lovelace"},
+                )
+                check("a non-URL is a 400, not a verdict",
+                      resp.status == 400, f"got {resp.status}")
+
+                # An unlisted login cannot save an Online URL: the message says
+                # to publish an original character and wait for the crawler.
+                fake.files[registry_id]["users.json"] = json.dumps({
+                    "format": "user_registry",
+                    "users": {"someoneelse": {"login": "someoneelse"}},
+                })
+                resp = await client.get(
+                    "/api/creator_pack/source_url_check",
+                    params={"url": "https://janitorai.com/characters/brand-new-bot"},
+                )
+                data = await resp.json()
+                check("an unlisted login is refused up front",
+                      resp.status == 200 and data.get("allowed") is False
+                      and "users registry" in str(data.get("message") or ""),
+                      f"got {resp.status} ({data})")
+                check("the refusal asks for an original character + crawler",
+                      "at least one original character" in str(data.get("message") or "")
+                      and "every hour" in str(data.get("message") or ""),
+                      str(data.get("message")))
+                fake.files[registry_id]["users.json"] = good_roster
+
+                print("\nGET /character_gen (Online URL gate wired)")
+                resp = await client.get("/character_gen")
+                page = await resp.text()
+                check("character gen page served", resp.status == 200,
+                      f"got {resp.status}")
+                check("the page asks the gate endpoint",
+                      '"/api/creator_pack/source_url_check?"' in page)
+                check("the gate is checked when the Chrome plugin pastes",
+                      'characterSourceUrlInput.addEventListener("input", '
+                      'checkSourceUrlAfterEdit)' in page)
+                check("the gate is checked when Generate Character Details is pressed",
+                      "An Online URL that could never be saved stops the" in page)
+                check("the gate is checked before an online publish",
+                      'if (mode !== "local" && '
+                      'characterSourceUrlInput.value.trim()) {' in page)
+                check("the refusal is also shown under the Online URL field",
+                      'id="characterSourceUrlNotice"' in page
+                      and "function setSourceUrlNotice(" in page)
+                check("the page reads which record to edit",
+                      'editFilename: String(data.edit_filename || "")' in page)
+                check("the page offers to edit the record holding the URL",
+                      'id="sourceUrlOwnerOverlay"' in page
+                      and 'sourceUrlOwnerEditButton.textContent = "Edit " + filename;'
+                      in page)
+                check("each refusal goes through one handler",
+                      "await handleBlockedSourceUrl(gate);" in page)
+                check("Cancel is remembered for the same link",
+                      "lastOfferedSourceUrl = url;" in page)
+                check("Edit loads that record as the edit target",
+                      'await selectEditOption("online:" + filename);' in page
+                      and "await loadOnlineRecord(filename);" in page)
 
                 print("\nPOST /api/creator_pack/character (replace in place)")
                 uploads.clear()

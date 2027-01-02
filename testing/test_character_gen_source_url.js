@@ -101,12 +101,65 @@ assert(styleStart >= 0 && styleEnd > styleStart, "the page should inline its sty
 const styles = html.slice(styleStart, styleEnd);
 
 assert(
-  /select,[^{]*input\[type="url"\][^{]*\{[^}]*background-color:\s*#0b1017/i.test(styles),
+  /select,[^{]*input\[type="url"\][^{]*\{[^}]*background-color:\s*#0f0f0f/i.test(styles),
   'input[type="url"] should share the dark input background instead of the browser default'
 );
 assert(
   /input\[type="url"\]:focus/.test(styles),
   'the shared input theme should also cover the URL field\'s focus state'
+);
+
+// --- a link one of the creator's own records already carries ---------------
+// The gate refuses it the same way the master index does and then offers to
+// edit the record that holds it, so the same bot is not published twice.
+const noticeIndex = html.indexOf('id="characterSourceUrlNotice"');
+assert(
+  noticeIndex > fieldIndex,
+  "the refusal notice sits below the Online URL field"
+);
+assert(
+  html.includes(
+    'const characterSourceUrlNotice = document.getElementById("characterSourceUrlNotice");'
+  ),
+  "the page should hold a reference to the refusal notice"
+);
+assert(
+  html.indexOf('id="sourceUrlOwnerOverlay"') >= 0,
+  "the page should have an edit-that-character dialog"
+);
+assert(
+  html.includes('id="sourceUrlOwnerEdit"') && html.includes('id="sourceUrlOwnerCancel"'),
+  "the dialog should offer Edit and Cancel"
+);
+assert(
+  html.includes('sourceUrlOwnerEditButton.textContent = "Edit " + filename;'),
+  "the edit button should name the record that already holds the URL"
+);
+assert(
+  html.includes('editFilename: String(data.edit_filename || "")'),
+  "the gate should read which record to edit"
+);
+assert(
+  html.includes('return { allowed: true, message: "", alreadyIn: [], editFilename: "" };'),
+  "a blank field allows and carries no edit target"
+);
+assert(
+  html.includes("if (result.allowed) sourceUrlGateCache.set(key, result);"),
+  "only an allowed answer is cached"
+);
+assert.strictEqual(
+  (html.match(/await handleBlockedSourceUrl\(gate\);/g) || []).length,
+  3,
+  "the field, Generate and Publish should share one refusal handler"
+);
+assert(
+  html.includes("if (!filename || url === lastOfferedSourceUrl) return;"),
+  "Cancel should not be asked again for the same link"
+);
+assert(
+  html.includes('await selectEditOption("online:" + filename);')
+  && html.includes("await loadOnlineRecord(filename);"),
+  "Edit should load the owning record as the edit target"
 );
 
 console.log("Character Generator online URL tests passed.");

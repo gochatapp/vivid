@@ -2214,6 +2214,7 @@ async def api_store_uninstall(request: Request) -> Response:
 # only; the records carry the public URLs in their frontmatter.
 #
 #   POST /api/creator_pack/character        publish one character record
+#   GET  /api/creator_pack/source_url_check may this login save this Online URL?
 #   POST /api/creator_pack/story            publish one story record (+ its cast)
 #   GET  /api/creator_pack/story            load a story record into /story
 #   POST /api/creator_pack/story/install    install a story record locally
@@ -2494,7 +2495,10 @@ async def api_creator_pack_character(request: Request) -> Response:
         message = str(exc)
         if ("no longer in your creator pack" in message
                 or "nothing to replace" in message
-                or "*.md record" in message):
+                or "*.md record" in message
+                or "users registry" in message
+                or "already saved in" in message
+                or "master source-URL registry" in message):
             return web.json_response({"ok": False, "error": message}, status=400)
         return _creator_pack_error(exc)
     except Exception as exc:
@@ -2511,6 +2515,50 @@ async def api_creator_pack_character(request: Request) -> Response:
         "files": [result["filename"]],
         "thumb_warning": "" if thumb else "No portrait was uploaded for this record.",
         "record": result.get("record") or {},
+        "source_urls": result.get("source_urls") or {},
+    })
+
+
+async def api_creator_pack_source_url_check(request: Request) -> Response:
+    """GET - may this login save this Online URL, and does it already exist?
+
+    The Character Generator asks this when the Online URL field is filled (the
+    Chrome plugin pastes it) and when Generate Character Details is pressed. It
+    writes nothing: the same users-registry gate, own-records and master
+    source-URL index checks the publish makes, answered up front so the refusal
+    is shown before the creator starts generating.
+
+    ``already_in`` names the creator's own records that carry the URL;
+    ``edit_filename`` is the one to edit instead (the page offers it).
+    """
+    raw = str(request.query.get("url") or "").strip()
+    replace = str(request.query.get("replace") or "").strip()
+    if not raw:
+        return web.json_response({
+            "ok": True, "allowed": True, "message": "", "already_in": [],
+        })
+    try:
+        url = _optional_source_url(raw)
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+    try:
+        result = await creator_pack_api.source_url_check(url, replace_filename=replace)
+    except creator_pack_api.CreatorPackError as exc:
+        return _creator_pack_error(exc)
+    except Exception as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    return web.json_response({
+        "ok": True,
+        "allowed": bool(result.get("allowed")),
+        "message": result.get("message") or "",
+        "reason": result.get("reason") or "",
+        "login": result.get("login") or "",
+        "url": result.get("url") or url,
+        "already_in": result.get("already_in") or [],
+        "edit_filename": result.get("edit_filename") or "",
+        "in_pack": bool(result.get("in_pack")),
+        "in_master": bool(result.get("in_master")),
     })
 
 
@@ -3015,6 +3063,9 @@ def create_web_app() -> web.Application:
 
     # Creator pack API (backs /character_gen publish and /story)
     app.router.add_post("/api/creator_pack/character", api_creator_pack_character)
+    app.router.add_get(
+        "/api/creator_pack/source_url_check", api_creator_pack_source_url_check
+    )
     app.router.add_post("/api/creator_pack/story", api_creator_pack_story)
     app.router.add_get("/api/creator_pack/story", api_creator_pack_story_get)
     app.router.add_post(

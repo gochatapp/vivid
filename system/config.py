@@ -170,6 +170,22 @@ CREATOR_PACK_DEFAULTS: Dict[str, Any] = {
     "manifest_filename": "ROLEPLAYCREATORPACKDATA.md",
     "character_prefix": "Character_",
     "story_prefix": "Story_",
+    # The per-user source_url record written next to the records. It is the
+    # source_urls.json registry format for one user (see
+    # ``creator_pack.source_url_markdown()``) and is only written while the
+    # creator is listed in the users registry gist below.
+    "source_url_filename": "ROLEPLAYCREATORSOURCEURL.md",
+    # Gist that holds the users roster (``users.json``, format user_registry),
+    # owned by the registry account: chatDB -> github.users_gist_id. A source_url
+    # record is never written for a login that is not listed there, so an empty
+    # id (or a gist this token cannot read) disables the record instead of
+    # writing one for an unknown user.
+    "users_gist_id": "",
+    # Gist that holds the master source-URL index (``source_urls.json``, format
+    # source_url_registry), owned by the registry account: chatDB ->
+    # source_urls_gist_id. Checked after the pack's own source_url list, so an
+    # Online URL another creator already published is refused. Read-only here.
+    "source_urls_gist_id": "",
 }
 
 
@@ -202,7 +218,15 @@ def get_creator_pack_config() -> Dict[str, Any]:
     settings["story_prefix"] = _clean_text(
         settings.get("story_prefix"), CREATOR_PACK_DEFAULTS["story_prefix"]
     )
+    settings["source_url_filename"] = _clean_text(
+        settings.get("source_url_filename"),
+        CREATOR_PACK_DEFAULTS["source_url_filename"],
+    )
     settings["creator_gist_id"] = _clean_text(settings.get("creator_gist_id"), "")
+    settings["users_gist_id"] = _clean_text(settings.get("users_gist_id"), "")
+    settings["source_urls_gist_id"] = _clean_text(
+        settings.get("source_urls_gist_id"), ""
+    )
 
     # ``github.token`` wins; otherwise fall back to the token saved on /setup.
     token = _clean_text(settings.get("token"), "")

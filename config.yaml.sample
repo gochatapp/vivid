@@ -22,6 +22,19 @@ github:
   manifest_filename: "ROLEPLAYCREATORPACKDATA.md"
   character_prefix: "Character_"
   story_prefix: "Story_"
+  # The fast source-URL record kept in the pack (pure JSON, one list per creator).
+  source_url_filename: "ROLEPLAYCREATORSOURCEURL.md"
+  # Gist that holds the users roster (users.json) owned by the registry account
+  # (chatDB -> users_gist_id). A character with an Online URL (source_url) can
+  # only be saved while the publishing GitHub login is listed there; while this
+  # is empty, no Online URL can be saved at all. Read-only: never written here.
+  users_gist_id: ""
+  # Gist that holds the master source-URL index (source_urls.json) owned by the
+  # registry account (chatDB -> source_urls_gist_id). Checked after the pack's
+  # own source_url list: an Online URL that is already there (another creator
+  # published it) is refused, and while this is empty nothing can be verified so
+  # no Online URL can be saved. Read-only: never written here.
+  source_urls_gist_id: ""
 
 PROVIDERS:
   - name: "local-ollama"
